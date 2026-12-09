@@ -30,18 +30,18 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   32-bit figures (#888, #893, #894), kernels' and strong components' bounds (#918, #931),
   the determinism grid in time (#913, #924), representations by declaration (#929, the
   first box of the critical path f2-30), and the rules of block pull requests (#932).
-- Lanes running (session of 2026-12-09 evening), each with its worktree in
-  `~/everygraph-work/scratch/wt-<branch>`:
-  - io, the fix round of #930 (f2-66) with f2-36, io's boxes of f2-59 and f2-73 (Opus high).
-  - Command line, the fix round of #927 (f2-53: the F2 memory note in Python); then
-    f2-49's bugs as its next block (Opus high).
-  - Exposure, the critical path: f2-70's red test and mutants, f2-39 with f2-30's boxes 2
-    and 3, branch `f2-39-one-declaration-per-operation` (Opus high).
-  - Planner memory: the planner boxes of f2-57, f2-13, f2-65, m3-32, f2-59's two timeout
-    tests, f2-71; branch `f2-57-reserve-counts-what-the-plan-holds` (Fable).
-  - F4 planning (then F3): issues, lanes and previews only, branch `f4-00-epic` (Fable).
-  - Waiting for a slot: Ingest (f2-52 with the Windows resume test of #892, f2-57's build
-    slice, f2-41, f2-72's missed mutants).
+- Lanes running, each with its worktree in `~/everygraph-work/scratch/wt-<branch>`:
+  - io, #930 (f2-66 fix round with f2-36, io's boxes of f2-59 and f2-73): its `changed`
+    run, then the check of fixes by a reviewer (Opus high).
+  - Exposure, the critical path, #938 (f2-70, f2-39 and f2-30 without the planner): in
+    tier 2 review. Its next block is the planner side of f2-39 and f2-30 (the closed
+    `Representation` enum, derived representations, stages), by paths beside #948 once
+    #948 is in review (CLAUDE.md § 6), then f2-07 with f2-44.
+  - Planner memory, #948 draft (f2-57, f2-13, f2-65, m3-32, f2-59's timeout tests; Fable).
+  - Ingest, #947 draft (f2-52 with #892's Windows lock, f2-57's build slice, f2-41, f2-72).
+  - Waiting for a slot: Command line, f2-49's bugs then the rest of f2-53 (Opus high).
+  - F3 and F4 are planned (#939) and their previews approved (2026-12-09): the Map lane
+    (`f4-03`) and the Viewer lane (`m5-05`, no Rust) start at the next free slots.
 - Long-run queue: the build cells of the matrix on dev (since 21:32), then `sizes`;
   they show whether #915 and the reserve slices ended the build kills and the red
   nightly sizes (f2-57, f2-66).
@@ -51,11 +51,10 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
 
 ## Next
 
-1. Merge #927 and #930 after their checks of fixes; the Ingest lane at the first free slot.
-2. The critical path always running: Exposure's block 1, then f2-07 with f2-44.
-3. Planner memory's block 1, then f2-14 with f2-31.
-4. F4's lanes once the planning pull request merges and the owner approves its previews.
-5. At the session's end: queue the whole matrix and `tier release`.
+1. The reviews and fix rounds of #938, #930, then #947 and #948 when they leave draft.
+2. The critical path always running: Exposure's planner side of f2-39 and f2-30.
+3. Command line (f2-49), then F4's Map and Viewer lanes, as slots free.
+4. At the session's end: queue the whole matrix and `tier release`.
 
 ## Announced, to be done in a later session
 
