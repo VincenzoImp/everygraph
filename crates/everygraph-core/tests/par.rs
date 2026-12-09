@@ -721,18 +721,49 @@ fn no_items(_: usize, _: &mut Sink<'_, &mut [u8]>) -> Result<(), MemoryError> {
     panic!("called before the table was reserved");
 }
 
+/// The table is reserved before `emit` is called, and the further part of a cell that
+/// crosses a piece end before it is held: a budget with room for the table only refuses
+/// the part, and the call gives the table back.
 #[test]
-fn scatter_reserves_its_table_before_calling_emit() {
+fn scatter_reserves_its_table_and_the_further_parts_of_its_cells() {
+    let table = |blocks: usize, buckets: usize| {
+        let cell = size_of::<usize>() + size_of::<&mut [u8]>();
+        let block = size_of::<Vec<(usize, &mut [u8])>>() + size_of::<(&mut [u8], &mut Vec<u8>)>();
+        widen(blocks * buckets * cell + blocks * block)
+    };
     let budget = Arc::new(Budget::new(100));
     let memory = Memory::from(Arc::clone(&budget));
     let mut out = [0_u8; 10];
     let refused = scatter(&memory, "parts", 5, grain(3), no_items, [&mut out[..]]);
-    let cell = size_of::<usize>() + size_of::<&mut [u8]>();
-    let block = size_of::<Vec<(usize, &mut [u8])>>() + size_of::<(&mut [u8], &mut Vec<u8>)>();
-    let needed = widen(5 * 3 * cell + 5 * block);
-    let expected = InsufficientBudget::new("parts", needed, 100);
+    let expected = InsufficientBudget::new("parts", table(5, 3), 100);
     assert_eq!(refused, Err(MemoryError::Budget(expected)));
     assert_eq!((budget.used(), budget.peak()), (0, 0));
+
+    let two_items = |_: usize, sink: &mut Sink<'_, &mut [u8]>| {
+        sink.push(0, 1);
+        sink.push(0, 1);
+        Ok::<_, MemoryError>(())
+    };
+    let part = widen(size_of::<(usize, &mut [u8])>());
+    for (room, expected) in [
+        (part, Ok(vec![0, 2])),
+        (
+            part - 1,
+            Err(MemoryError::Budget(InsufficientBudget::new(
+                "parts",
+                part,
+                part - 1,
+            ))),
+        ),
+    ] {
+        let budget = Arc::new(Budget::new(table(1, 1) + room));
+        let memory = Memory::from(Arc::clone(&budget));
+        let pieces = out[..2].chunks_mut(1);
+        let got = scatter(&memory, "parts", 1, grain(1), two_items, pieces);
+        let peak = table(1, 1) + if got.is_ok() { part } else { 0 };
+        assert_eq!(got, expected);
+        assert_eq!((budget.used(), budget.peak()), (0, peak));
+    }
 }
 
 /// The cell table must be one allocation of at most `MAX_ALLOCATION_BYTES`, also when

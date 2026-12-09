@@ -67,6 +67,23 @@ fn write_text(
     )
 }
 
+/// The plain copy of a compressed input holds the text of the input: read within a
+/// budget, as a caller that holds one reads it, it gives the input's rows.
+#[test]
+fn the_plain_copy_of_a_compressed_input_holds_its_rows() {
+    let dir = dir("plain-copy");
+    let text: String = (0..4_000).map(|i| format!("{i} {}\n", i + 1)).collect();
+    let packed = crate::support::gzip(text.as_bytes());
+    let options = TextOptions::default();
+    let reader = TextReader::open(MemorySource::new(&packed[..]), &options).expect("gzip");
+    let job = Job::open(dir.path(), &spec("plain-copy"), &Silent).expect("a job");
+    let copy = job.plain_copy(&reader, &Silent).expect("a copy");
+    assert_eq!(everygraph_core::ByteSource::len(&copy), text.len() as u64);
+    let plain = TextReader::open_within(copy, &options, &Memory::unlimited()).expect("text");
+    let rows = plain.read(|batch| batch.len()).expect("rows").summary.rows;
+    assert_eq!(rows, 4_000);
+}
+
 /// A killed run can leave a scratch file under the first name the next run makes
 /// (`a_killed_ingest_leaves_no_damaged_graph` once failed so).
 #[test]

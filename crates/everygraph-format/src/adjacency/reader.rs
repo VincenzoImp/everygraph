@@ -424,7 +424,6 @@ impl<'a> Adjacency<'a> {
         }
         batch.entries = to - from;
         batch.ends.entries.push(to - from);
-        batch.ends.bytes.push(to_usize(range.end - self.base));
         Ok(())
     }
 

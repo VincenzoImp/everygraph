@@ -198,7 +198,6 @@ pub(crate) fn scan<S: ByteSource + Sync>(
     Pass { digest, sums }: Pass,
 ) -> Result<(Scan, Reservation), Stop> {
     let nodes = index.nodes();
-    let many_events = events.is_some_and(|e| e.events() > index.entries());
     // The group starts, and the leaves once: at most a group per GROUP nodes and per
     // GROUP entries, and one more.
     let groups = u64::from(nodes / GROUP) + index.entries() / u64::from(GROUP) + 2;
@@ -218,7 +217,8 @@ pub(crate) fn scan<S: ByteSource + Sync>(
         let mut found = Scan::default();
         for g in groups {
             let group: Range<u32> = starts[g]..starts[g + 1];
-            let mut leaf = digest.then(|| Leaf::new(many_events));
+            // A parsed `.events` section has more events than entries.
+            let mut leaf = digest.then(|| Leaf::new(events.is_some()));
             let first = index.entry_offset(NodeId::new(group.start)).get();
             let mut multiplicities = match events {
                 Some(e) => Some(

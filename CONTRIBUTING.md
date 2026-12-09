@@ -274,7 +274,8 @@ lists: the Rust files outside `lab/` that allow `unsafe_code`. Each says in its 
 comment why safe code is not enough and which Miri test reaches its `unsafe` code; the
 check fails when one does not. Every other crate root (each `lib.rs`, `main.rs`, and file
 under `tests/` and `examples/`) forbids `unsafe_code`; the root of a crate that holds one
-of them denies it instead.
+of them denies it instead, and so does a heap test, which includes the counting allocator
+of `everygraph-memtest` by `#[path]` and has no `unsafe` of its own.
 
 To add one, in a single pull request:
 

@@ -5,10 +5,11 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, NodeId};
+use everygraph_io::faults::{FaultPlan, Faults, Faulty};
 use proptest::prelude::*;
 
 use super::kind::MAX_FIXED_WIDTH;
@@ -652,6 +653,84 @@ fn ids_do_not_depend_on_the_budget_and_a_small_budget_spills() {
         assert!(scratch.count("id dictionary order bucket") > 1);
         assert!(scratch.count("id dictionary scatter") > 1);
     }
+}
+
+/// A scratch in memory whose working files fail the read that a plan names. The sections
+/// of the dictionary do not.
+struct FailingScratch(Arc<Faults>);
+
+impl Scratch for FailingScratch {
+    type Source = Faulty<MemorySource<Vec<u8>>>;
+    type Writer = Counted;
+
+    fn create(&self, purpose: &'static str) -> io::Result<Counted> {
+        Ok(Counted(purpose, Vec::new()))
+    }
+
+    fn seal(&self, Counted(purpose, bytes): Counted) -> io::Result<Self::Source> {
+        let faults = if purpose == "id dictionary section" {
+            Faults::new(FaultPlan::NONE)
+        } else {
+            Arc::clone(&self.0)
+        };
+        Ok(Faulty::sharing(MemorySource::new(bytes), faults))
+    }
+}
+
+/// A read that fails says which file it was of. Each read of a working file of a build
+/// (the index of a run, its records, a sample, an order bucket, a range of the scatter),
+/// failed in turn, ends the build in `ScratchRead`. Each read of a section, failed in
+/// turn while a dictionary is opened and a key looked up both ways, ends in `Read`.
+#[test]
+fn a_failed_read_is_of_the_scratch_or_of_a_section() {
+    let keys = users(3_000, 4_000);
+    let budget = Budget::new(1 << 30);
+    let source = Keys {
+        column: IdColumnType::Utf8,
+        keys: keys.clone(),
+        chunk: 512,
+    };
+    let options = BuildOptions::default();
+    let mut reads = 0;
+    loop {
+        let scratch = FailingScratch(Faults::new(FaultPlan::at(reads)));
+        let built = build_dictionary(&source, &options, &budget, &scratch).map(drop);
+        if scratch.0.failed().is_none() {
+            built.expect("a build with no failed read");
+            break;
+        }
+        assert!(
+            matches!(built, Err(DictionaryError::ScratchRead(_))),
+            "read {reads} of the scratch: {built:?}"
+        );
+        reads += 1;
+    }
+    assert!(reads > 0, "no read of the scratch failed");
+
+    let dict = build(IdColumnType::Utf8, &keys, options, &budget, &MemoryScratch);
+    let sections: Sections = section_bytes(&dict).into_iter().collect();
+    let mut reads = 0;
+    loop {
+        let faults = Faults::new(FaultPlan::at(reads));
+        let section = |name: &str| {
+            let bytes = MemorySource::new(sections.get(name)?.clone());
+            Some(Faulty::sharing(bytes, Arc::clone(&faults)))
+        };
+        let looked = Dictionary::open(&budget, section).and_then(|dict| {
+            let id = dict.lookup(keys[0].key())?.expect("a key of the input");
+            dict.key(id).map(drop)
+        });
+        if faults.failed().is_none() {
+            looked.expect("a look-up with no failed read");
+            break;
+        }
+        assert!(
+            matches!(looked, Err(DictionaryError::Read(_))),
+            "read {reads} of a section: {looked:?}"
+        );
+        reads += 1;
+    }
+    assert!(reads > 0, "no read of a section failed");
 }
 
 #[test]

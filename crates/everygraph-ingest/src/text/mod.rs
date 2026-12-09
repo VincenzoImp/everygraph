@@ -69,7 +69,7 @@ use std::io::Read;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use everygraph_core::{ByteSource, Memory, MemoryKind, Pages, ReadError, par, widen};
+use everygraph_core::{ByteSource, Memory, MemoryKind, Pages, ReadError, Reservation, par, widen};
 
 pub(crate) use decompress::{Frame, check_checksum, frame_end};
 pub use options::{
@@ -105,6 +105,9 @@ pub struct TextReader<S> {
     on_invalid: OnInvalid,
     max_problems: usize,
     tuning: Tuning,
+    /// What the names of the layout's header hold, in the budget the reader was opened
+    /// within.
+    _names: Option<Reservation>,
 }
 
 impl<S: ByteSource + Sync> TextReader<S> {
@@ -122,9 +125,10 @@ impl<S: ByteSource + Sync> TextReader<S> {
 
     /// [`open`](Self::open) with the sample the layout is settled from in the pages of
     /// `memory` and reserved there, and with it what a compressed source is read
-    /// through and the names of a header; all given back before it returns, though the
-    /// reader keeps the names in its [`Layout`]. [`open`](Self::open) holds the same on
-    /// the heap, in no budget: for callers that hold no budget yet.
+    /// through and the names of a header. All is given back before it returns, but what
+    /// the names hold: the reader keeps them in its [`Layout`], and keeps that reserved
+    /// for as long as it lives. [`open`](Self::open) holds the same on the heap, in no
+    /// budget: for callers that hold no budget yet.
     ///
     /// # Errors
     ///
@@ -223,6 +227,12 @@ impl<S: ByteSource + Sync> TextReader<S> {
             compression,
             ..found.layout
         };
+        // Of the most that the names could hold, what they hold stays reserved.
+        if let (Some(names), Some(header)) = (&mut names, &layout.header) {
+            let text: usize = header.iter().map(String::capacity).sum();
+            let kept = header.capacity() * size_of::<String>() + text;
+            names.try_resize(widen(kept)).map_err(TextError::Budget)?;
+        }
         let plan = parse::CompiledLayout::new(&layout, options, tuning.max_line);
         Ok(Self {
             source,
@@ -233,6 +243,7 @@ impl<S: ByteSource + Sync> TextReader<S> {
             on_invalid: options.on_invalid,
             max_problems: options.max_problems,
             tuning,
+            _names: names,
         })
     }
 

@@ -144,15 +144,21 @@ fn hostile_headers_are_refused() {
         refused(&b[..b.len() - 8]),
         FormatError::Length { .. }
     ));
-    // 2^32 nodes; 2^32 - 1 nodes with the body of three.
+    // 2^32 nodes; 2^32 - 1 nodes with the body of three, whose offsets are sequences of
+    // 2^32 bits and more: too many for a 32-bit target, whatever the body.
     assert!(matches!(
         refused(&g.with(|r| r.nodes = 1 << 32)),
         FormatError::Invalid(_)
     ));
-    assert!(matches!(
-        refused(&g.with(|r| r.nodes = u64::from(u32::MAX))),
-        FormatError::Length { .. }
-    ));
+    let most_nodes = refused(&g.with(|r| r.nodes = u64::from(u32::MAX)));
+    if cfg!(target_pointer_width = "32") {
+        assert_eq!(
+            most_nodes,
+            FormatError::Invalid("index too large for this target")
+        );
+    } else {
+        assert!(matches!(most_nodes, FormatError::Length { .. }));
+    }
     // Totals at u64::MAX: the parts no longer have the lengths of the body.
     let either = |e: FormatError| matches!(e, FormatError::Length { .. } | FormatError::Invalid(_));
     assert!(either(refused(&g.with(|r| r.entries = u64::MAX))));
