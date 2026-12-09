@@ -394,7 +394,7 @@ impl<'a, W: std::io::Write + Send> SectionWriters<'a, W> {
 /// against the accountant for as long as the dictionary lives.
 pub struct Dictionary<'a, S> {
     header: Header,
-    mphf: Mphf,
+    pub(super) mphf: Mphf,
     dense: Option<RankBitmap>,
     sections: [Option<S>; 14],
     accountant: &'a dyn MemoryAccountant,

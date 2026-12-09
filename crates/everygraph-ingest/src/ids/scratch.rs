@@ -259,12 +259,14 @@ impl std::fmt::Debug for Reservation<'_> {
 ///
 /// Each task is given a reservation of its `cost` (an estimate) before its round
 /// starts; it may grow it while it runs and returns it with its result, so that the
-/// memory a result holds stays reserved until it is consumed. A round takes the next
-/// tasks for as long as their reservations are granted, and its lists of grants and
-/// results are reserved with it ([`round_entry`] a task). A task refused memory while
-/// it runs, in a round with others, is run again in a smaller round (with the tasks
-/// after it); a task refused while it runs alone is an error. The results do not
-/// depend on how the tasks were grouped into rounds.
+/// memory a result holds stays reserved until it is consumed. A round first reserves
+/// its lists of grants and results for the most tasks it may take ([`round_entry`] a
+/// task; half as many while they do not fit), then takes the next tasks for as long as
+/// their reservations are granted, and keeps the lists of the tasks it took. Where the
+/// lists leave no room for the first grant, the round takes one task. A task refused
+/// memory while it runs, in a round with others, is run again in a smaller round (with
+/// the tasks after it); a task refused alone is an error. The results do not depend on
+/// how the tasks were grouped into rounds.
 pub(crate) fn in_rounds<'a, R, F, C>(
     accountant: &'a dyn MemoryAccountant,
     purpose: &'static str,
@@ -284,23 +286,31 @@ where
     // Most tasks a round may take; halved when a task is refused memory mid-way.
     let mut cap = tasks;
     while next < tasks {
-        // The lists of the most tasks the round may take, fewer where they do not fit.
         let mut most = cap.min(tasks - next);
-        let mut lists = loop {
-            match Reservation::new(accountant, purpose, widen(most * (per_grant + per_result))) {
-                Ok(lists) => break lists,
+        let (mut lists, grants) = loop {
+            let size = widen(most * (per_grant + per_result));
+            let lists = match Reservation::new(accountant, purpose, size) {
+                Ok(lists) => lists,
                 Err(e) if most == 1 => return Err(e),
-                Err(_) => most /= 2,
+                Err(_) => {
+                    most /= 2;
+                    continue;
+                }
+            };
+            let mut grants = Vec::with_capacity(most);
+            for task in next..next + most {
+                match Reservation::new(accountant, purpose, cost(task)) {
+                    Ok(r) => grants.push(Mutex::new(Some(r))),
+                    Err(e) if most == 1 => return Err(e),
+                    Err(_) => break,
+                }
             }
+            if grants.is_empty() {
+                most = 1;
+                continue;
+            }
+            break (lists, grants);
         };
-        let mut grants = Vec::with_capacity(most);
-        for task in next..next + most {
-            match Reservation::new(accountant, purpose, cost(task)) {
-                Ok(r) => grants.push(Mutex::new(Some(r))),
-                Err(e) if grants.is_empty() => return Err(e),
-                Err(_) => break,
-            }
-        }
         let taken = grants.len();
         lists.shrink_to(widen(most * per_grant + taken * per_result));
         let one = NonZeroUsize::MIN;
@@ -643,6 +653,28 @@ mod tests {
             assert_eq!(offsets.len(), 8 * 5001);
         }
         scatter_and_read(0, Some(4), 1, 1 << 20);
+    }
+
+    /// Two tasks that fit one at a time, with the lists of one, and not two at once: both
+    /// run, one a round.
+    #[test]
+    fn rounds_take_one_task_where_the_lists_of_more_leave_no_room_for_it() {
+        let budget = Budget::new(100 + widen(round_entry::<()>()));
+        let mut ran = 0;
+        in_rounds(
+            &budget,
+            "t",
+            2,
+            |_| 100,
+            |_, g| Ok(((), g)),
+            |_, ()| {
+                ran += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(ran, 2);
+        assert_eq!(budget.used(), 0);
     }
 
     #[test]

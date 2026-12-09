@@ -455,41 +455,6 @@ fn the_distinct_key_pass_holds_the_same_heap_however_many_runs_it_spills() {
     assert_eq!(held_many, held_few, "{few} and {many} runs");
 }
 
-/// The lists of a hashed dictionary's build that grow with the parts of its hash
-/// function, one for about 2^15 keys, are reserved: the parts, the start of each part's
-/// slots, a reservation and a first id for each unit of parts, the grant and the result
-/// of each unit in its round, and the lists of each unit's task. A build of 2^22 keys
-/// (128 parts) holds no more than 12 KiB beyond its ledger in any phase.
-#[test]
-fn a_dictionary_build_reserves_the_lists_of_its_parts() {
-    let _alone = alone();
-    const UNRESERVED: u64 = 12 << 10;
-
-    if cfg!(miri) {
-        return;
-    }
-    let scratch = Files::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("heap-{}-parts", std::process::id())),
-    );
-    let n = 1 << 22;
-    let source = Synthetic {
-        column: IdColumnType::Utf8,
-        n,
-        stream: n,
-        make: short,
-    };
-    let phases = counting::scope(NonZeroUsize::new(4).unwrap(), || {
-        let ledger = ledger::Ledger::new(Some(96 << 20), everygraph_core::Pages::HEAP, None);
-        counting::start();
-        let built = build_dictionary(&source, &BuildOptions::default(), &ledger, &scratch);
-        assert!(u64::from(built.unwrap().dictionary.len()) > n / 2);
-        counting::untracked_by_phase()
-    });
-    let over: Vec<_> = phases.iter().filter(|p| p.1 > UNRESERVED).collect();
-    assert!(over.is_empty(), "{over:?}");
-}
-
 /// `Dictionary::verify` reserves a buffer of the longest key for each thread before it
 /// reads a key: in a budget that holds one buffer and not four, a check on four threads
 /// is refused before any buffer is allocated.

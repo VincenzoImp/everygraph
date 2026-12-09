@@ -200,7 +200,7 @@ more than 2^26 keys (83 M text keys built and searched under a 4 GiB budget: hea
 4.16 GB). What the index reserves is in the amendment of 2026-12-09, below. The
 per-worker tables' scratch goes to `x-scale-01-ingest-at-scale`.
 
-## Amendment (2026-12-09, #836): the prefix index as built, and the key buffers of a check and of a renumbering
+## Amendment (2026-12-09, #836): the prefix index as built, the key buffers of a check and of a renumbering, and the lists of the hash function
 
 The decision stands: an optional front-coded index gives prefix search. This amendment
 states the index as it is built, and how the dictionary follows ADR 0035, decision 1 (a
