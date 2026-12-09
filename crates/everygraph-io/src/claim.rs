@@ -297,7 +297,10 @@ mod tests {
     /// The file a test watches, by device and inode, and whether a map of it was listed
     /// in `/proc/self/maps` when its claim was released.
     #[cfg(target_os = "linux")]
-    static WATCHED: Mutex<Option<((u64, u64), Option<bool>)>> = Mutex::new(None);
+    static WATCHED: Mutex<Option<Watched>> = Mutex::new(None);
+
+    #[cfg(target_os = "linux")]
+    type Watched = ((u64, u64), Option<bool>);
 
     /// Called by `Claim`'s drop before it releases the claim of `key`.
     #[cfg(target_os = "linux")]
