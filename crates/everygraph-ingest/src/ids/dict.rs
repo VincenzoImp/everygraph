@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use everygraph_core::le::{array, u32_at, u64_at};
-use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, widen};
+use everygraph_core::{ByteSource, MemoryAccountant, NodeId, ReadError, Rounding, widen};
 
 use super::build::{
     HASH_FUNCTION, READ_PIECE, Sampled, Working, bitmap_least, for_each_record_chunk, hashed_least,
@@ -450,15 +450,16 @@ pub(crate) fn bitmap_tried(sorted: &[u64]) -> SetBytes {
 /// a set first, which holds `tried` with the keys counted: the dense form, where the
 /// dense rule keeps it; else the hashed form, built while the set is still held. When a
 /// key the set cannot hold ends it, it is given back before the hashed form is
-/// collected.
+/// collected. The blocks of phase D are rounded as `rounding` says.
 pub(crate) fn working_for(
     lengths: &KeyLengths,
     largest: Option<u64>,
     tried: SetBytes,
     all: bool,
     layout: Layout,
+    rounding: Rounding,
 ) -> Working {
-    let hashed = hashed_least(lengths, Sampled::Unknown, layout, false);
+    let hashed = hashed_least(lengths, Sampled::Unknown, layout, false, rounding);
     let Some(max) = largest.and_then(|m| u32::try_from(m).ok()) else {
         return Working {
             collecting: hashed.collecting + tried.filled,
@@ -919,12 +920,13 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
     /// What building this dictionary needed at the least ([`bitmap_least`],
     /// [`hashed_least`]). Integer keys in sorted order were collected in a bitmap first,
     /// held while a hash function was built: at the most that their count and the
-    /// largest give it, the largest of all where it cannot be read.
+    /// largest give it, the largest of all where it cannot be read. The blocks of phase D
+    /// are rounded as `rounding` says.
     ///
     /// # Errors
     ///
     /// The lengths of the keys could not be read ([`Dictionary::lengths`]).
-    pub(crate) fn working(&self) -> Result<Working, DictionaryError> {
+    pub(crate) fn working(&self, rounding: Rounding) -> Result<Working, DictionaryError> {
         let n = self.header.n;
         if let Some(d) = &self.dense {
             return Ok(bitmap_least(
@@ -937,6 +939,7 @@ impl<'a, S: ByteSource> Dictionary<'a, S> {
             Sampled::Parts(self.header.part_bits),
             self.header.layout,
             false,
+            rounding,
         );
         let sorted =
             self.header.kind == KeyKind::Integers && self.header.order == IdOrder::SortedKey;

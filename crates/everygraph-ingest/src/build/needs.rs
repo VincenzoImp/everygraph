@@ -18,8 +18,8 @@ use super::lists::{INDEX_BYTES, batch_bytes, list_buffers};
 use super::rows::{Ends, ItemCounts, cache_bytes_per_row, keeps_rows, kept_bytes};
 use super::{BuildOptions, Duplicates, SLACK_SHIFT, TUNING, Tuning};
 use crate::ids::{
-    Collected, KeyKind, KeyLengths, SetBytes, Working, bitmap_limit, bitmap_tried, resident_least,
-    working_for,
+    Collected, KeyKind, KeyLengths, PLACING_BLOCKS, SetBytes, Working, bitmap_limit, bitmap_tried,
+    resident_least, working_for,
 };
 use crate::text::{IdType, Ids, TextError, TextReader};
 
@@ -536,7 +536,8 @@ impl Identifiers {
         } else {
             self.keys
         };
-        let (resident, working) = keys.needs();
+        // The planner rounds the arrays of each stage.
+        let (resident, working) = keys.needs(Rounding::NONE);
         let read = Sample {
             rows: self.rows,
             nodes: keys.keys(),
@@ -628,7 +629,8 @@ fn staged(
         None => {
             let lengths = lengths(sample, options);
             let all = sample.blocks <= 1;
-            let built = working_for(&lengths, largest, tried, all, options.ids.layout);
+            let layout = options.ids.layout;
+            let built = working_for(&lengths, largest, tried, all, layout, shape.rounding);
             (
                 read,
                 built.collecting.max(built.building.saturating_sub(read)),
@@ -707,8 +709,9 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
     let sets = shape.sets(threads);
     let digests = BuildNeed::exact(DIGESTS, digests);
     let reading = BuildNeed::exact(READING, shape.reading(threads, sizes));
-    // A block of mapped rows for each piece (`Rows::new`), and the digests and the
-    // dictionary: the arrays a page backend rounds.
+    // A block of mapped rows for each piece (`Rows::new`), the digests and the
+    // dictionary, and the blocks of a range the dictionary places: the arrays a page
+    // backend rounds.
     let maps = |mapped| if mapped > 0 { shape.pieces() } else { 0 };
     let stage = |name, needs, arrays| BuildStage {
         name,
@@ -728,7 +731,7 @@ fn before(shape: &Shape, sizes: Sizes, threads: usize, through: Through) -> [Bui
                 ),
                 working,
             ],
-            sets + 1,
+            sets + 1 + widen(PLACING_BLOCKS),
         ),
         stage(
             "counting",
