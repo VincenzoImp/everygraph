@@ -4,12 +4,9 @@
 //! `PAGES` leaves beside its ledger, beside one `WRITE_PIECE` per thread that writes:
 //! on spill files written by several threads at once, on large writes in place, on
 //! tables in every format, when a reservation takes the room, and on every way a file
-//! ends (into its handle, a seal, a sync, a drop). A sealed spill file keeps its count
-//! with its map instead of waiting for the drive, and with no limit nothing is written
-//! back. A file that leaves the count under its name holds no dirty page, as the
-//! kernel's `cachestat` says. Sealed files keep their handles for at most a quarter of
-//! the process's limit of open files. One test in its own binary, so that no other test
-//! writes meanwhile.
+//! ends (into its handle, a sync, a drop). With no limit nothing is written back. A file
+//! that leaves the count under its name holds no dirty page, as the kernel's `cachestat`
+//! says. One test in its own binary, so that no other test writes meanwhile.
 //!
 //! Why safe code is not enough: `cachestat` is a system call that the libc crate does not
 //! name, made with `libc::syscall`.
@@ -31,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use everygraph_core::{Budget, ByteSink, ByteSource as _, Memory, MemoryKind, NodeArray, widen};
+use everygraph_core::{Budget, ByteSink, Memory, MemoryKind, NodeArray, widen};
 use everygraph_io::table::{Format, TableWriter, Type, Values};
 use everygraph_io::{
     AppendSink, FileSink, LARGE_BLOCK, MmapSource, PAGES, ScratchFile, WRITE_PIECE, unsynced,
@@ -116,9 +113,14 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     );
     let mut spill = unlinked(&dir, "open");
     spill.write_all(&[b'o'; 4096]).expect("a write");
-    let sealed = spill.seal().expect("a map");
-    assert_eq!(unsynced(), 0, "with no limit, nothing is counted");
-    drop((sealed, held, unlimited, open));
+    assert_eq!(unsynced(), 4096, "counted, and not written back");
+    drop(spill);
+    assert_eq!(
+        unsynced(),
+        0,
+        "a file without a name leaves the count with its pages"
+    );
+    drop((held, unlimited, open));
 
     let root = Arc::new(Budget::new(64 * MIB).with_pages(PAGES));
     let memory = Memory::from(Arc::clone(&root));
@@ -189,57 +191,6 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
         let path = dir.join(format!("spill-{t}"));
         assert_eq!(unclean(&path), 0, "{} holds no dirty page", path.display());
     }
-
-    // A sealed spill file keeps its count with its map: nothing waits at the seal while
-    // the room holds it. A reservation that takes the room has it written back; a file
-    // that keeps its name is written back when its map goes; one without a name loses
-    // its pages.
-    let mut spill = unlinked(&dir, "sealed");
-    spill.write_all(&vec![b's'; 6 << 20]).expect("a write");
-    let sealed = spill.seal().expect("a map");
-    assert_eq!(unsynced(), 6 * MIB, "a seal does not wait for the drive");
-    let more = memory
-        .reserve("more", MemoryKind::Anonymous, 6 * MIB)
-        .expect("room");
-    within(2 * MIB);
-    drop(more);
-    assert!(
-        sealed
-            .as_slice()
-            .expect("a whole map")
-            .iter()
-            .all(|&b| b == b's')
-    );
-    let mut spill = unlinked(&dir, "lost");
-    spill.write_all(&vec![b'l'; 1 << 20]).expect("a write");
-    let lost = spill.seal().expect("a map");
-    let named = dir.join("named");
-    let mut spill = ScratchFile::new(
-        File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&named)
-            .expect("a file"),
-    );
-    spill.write_all(&vec![b'n'; 1 << 20]).expect("a write");
-    let kept = spill.seal().expect("a map");
-    assert_eq!(unsynced(), 2 * MIB);
-    drop(lost);
-    assert_eq!(
-        unsynced(),
-        MIB,
-        "a file without a name loses its pages with its map"
-    );
-    drop(kept);
-    assert_eq!(
-        unsynced(),
-        0,
-        "a file with a name is written back with its map"
-    );
-    assert_eq!(unclean(&named), 0, "and holds no dirty page");
-    drop(sealed);
-    assert_eq!(std::fs::read(&named).expect("the file").len(), 1 << 20);
 
     // A sink's claim goes when the sink ends, in its thread, also while another thread
     // writes its file back: the path is free at once for the next sink or map. A file
@@ -341,26 +292,6 @@ fn written_bytes_not_on_the_drive_stay_within_the_room_beside_the_ledger() {
     }
     held.try_grow(24 * MIB).expect("room");
 
-    // Sealed files keep their handles for at most a quarter of the limit of open files,
-    // here 16 of 64: past that, a seal writes its file back. An empty file keeps none.
-    let nofile = rustix::process::Resource::Nofile;
-    let limit = rustix::process::getrlimit(nofile);
-    let low = rustix::process::Rlimit {
-        current: Some(64),
-        ..limit
-    };
-    rustix::process::setrlimit(nofile, low).expect("a lower limit");
-    let spill = |name: String, len: usize| {
-        let mut spill = unlinked(&dir, &name);
-        spill.write_all(&vec![b'q'; len]).expect("a write");
-        spill.seal().expect("a map")
-    };
-    let empty = spill("empty".into(), 0);
-    let maps: Vec<_> = (0..20).map(|i| spill(format!("quota-{i}"), 4096)).collect();
-    assert_eq!(unsynced(), 16 * 4096, "16 sealed files keep their count");
-    drop((empty, maps));
-    rustix::process::setrlimit(nofile, limit).expect("the limit back");
-    assert_eq!(unsynced(), 0);
     drop(held);
     let _ = std::fs::remove_dir_all(&dir);
 }

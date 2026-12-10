@@ -654,6 +654,10 @@ def test_a_long_call_prints_its_plan_block_first(small, monkeypatch, capsys):
     assert [line[:12] for line in lines[2:6]] == ["  machine   ", "  budget    ", "  plan      ", "  needs     "]
     assert lines[3] == "  budget    2.0 GB memory (memory=)"
     assert lines[4] == "  plan      in memory — the graph fits the memory budget"
+    # A plan asked for on its own is returned, and nothing is printed (ux-contract § 2.1).
+    g.kcore(memory="2GB", dry_run=True)
+    g.explain("kcore", memory="2GB")
+    assert capsys.readouterr().err == ""
 
 
 def test_the_plan_block_leaves_out_what_the_platform_does_not_report(small, validate):
@@ -946,6 +950,27 @@ def test_a_process_budget_below_the_process_s_own_memory_is_refused(tmp_path):
     smallest, text = done.stdout.split("\n", 1)
     assert int(smallest) == 16 << 20, done.stdout
     assert "EVERYGRAPH_MEMORY=" in text, text
+
+
+def test_a_call_in_a_process_above_its_budget_gives_no_memory_note(tmp_path):
+    """The command line says under a result that the rest of the process's peak beyond its
+    budget is pages of the graph file (`docs/ux-contract.md` § 6.3). A call in Python
+    does not: the interpreter's memory is outside its ledger, so the words would be false
+    of it. Here the interpreter alone holds more than a budget of 24 MB."""
+    import os
+    import subprocess
+
+    path = write_edges(tmp_path / "e.csv", [(i, (i * 7 + 1) % 1000) for i in range(1000)])
+    g = eg.read(path, out=tmp_path / "e.eg", progress=False)
+    script = (
+        "import sys, everygraph as eg\n"
+        "print('memory_note' in eg.open(sys.argv[1]).components(threads=1).meta)\n"
+    )
+    env = {**os.environ, "EVERYGRAPH_MEMORY": "24MB"}
+    done = subprocess.run([sys.executable, "-c", script, str(g.file)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "False\n", done.stdout
+    assert "peaked" not in done.stderr, done.stderr
 
 
 def test_the_result_event_compares_the_peak_with_what_the_plan_counted_for_it(tmp_path, small):

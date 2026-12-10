@@ -30,30 +30,49 @@ is in `git log`. Replace what is no longer true, in at most one commit per tick.
   32-bit figures (#888, #893, #894), kernels' and strong components' bounds (#918, #931),
   the determinism grid in time (#913, #924), representations by declaration (#929, the
   first box of the critical path f2-30), and the rules of block pull requests (#932).
-- Open pull requests, each with its review as a comment (start there):
-  - #927 (f2-53, cli/host/py/bench): one must-fix left, the F2 memory note can say
-    something false in Python; the smallest correct rule is in the review.
-  - #930 (f2-66, io, the slab heap that ends glibc's kept blocks): a criterion ticked
-    without a build, a lib test that fails 3 in 1000, `fork` can deadlock a child, one
-    global lock slow at 8 and 32 threads, tests of give-back and alignment.
+- Lanes running, each with its worktree in `~/everygraph-work/scratch/wt-<branch>`:
+  - io, #930 (f2-66 fix round with f2-36, io's boxes of f2-59 and f2-73): its `changed`
+    run, then the check of fixes by a reviewer (Opus high).
+  - Exposure, the critical path, #938 (f2-70, f2-39 and f2-30 without the planner): in
+    tier 2 review. Its next block is the planner side of f2-39 and f2-30 (the closed
+    `Representation` enum, derived representations, stages), by paths beside #948 once
+    #948 is in review (CLAUDE.md § 6), then f2-07 with f2-44.
+  - Planner memory, #948 draft (f2-57, f2-13, f2-65, m3-32, f2-59's timeout tests; Fable).
+  - Ingest, #947 draft (f2-52 with #892's Windows lock, f2-57's build slice, f2-41, f2-72).
+  - Waiting for a slot: Command line, f2-49's bugs then the rest of f2-53 (Opus high).
+  - F3 and F4 are planned (#939) and their previews approved (2026-12-09): the Map lane
+    (`f4-03`) and the Viewer lane (`m5-05`, no Rust) start at the next free slots.
 - Long-run queue: the build cells of the matrix on dev (since 21:32), then `sizes`;
   they show whether #915 and the reserve slices ended the build kills and the red
   nightly sizes (f2-57, f2-66).
-- Red now: `tier release` (two planner tests at 300 s, f2-59), `sizes` and the build
-  cells until their reruns, reporter issues #892, #899, #914, #926 (check them against
-  #924, #928 and the reruns).
+- Red now, each with its box: `tier release` and #899 (f2-59, Planner memory), `sizes`,
+  the build cells and #914 (f2-57), #892 (f2-52, Ingest), #926 (f2-70, Exposure), the
+  51 missed mutants of `mutants diff` at 4b2d094a1 (f2-70, f2-72, f2-13, m4-07).
 
 ## Next
 
-1. Red first: #927's and #930's fix rounds (fresh fixers: their authors' contexts are
-   gone), the red items above with owners (`plan/status.py`, "red now").
-2. The critical path, always running: f2-39 with f2-30's boxes 2 and 3 (engine-run,
-   kernels; ROADMAP "F2's lanes", Exposure).
-3. Planner memory (Fable): the planner boxes of f2-57, f2-13, f2-65, m3-32 and f2-59's
-   two timeout tests.
-4. Ingest: f2-52's rest, f2-57's build slice, f2-41.
-5. F4's planning lane (Fable, plan and previews only), beside F2; then Map. F3's after.
-6. At the session's end: queue the whole matrix and `tier release`.
+**The memory model is closed (decided 2026-12-10, from the principles of `CONTRIBUTING.md`
+and Fable's evaluation of the matrix of 2026-12-09).** The exact ledger, the reads that
+avoid kernel memory, and the two kernel terms already built (the page tables, and the page
+cache's index by read mode with the session's `left`) stay as merged. Rule: a kind of
+kernel memory gets a term only when it grows with the data and has caused a measured kill;
+everything else is the fixed margin, verified by a tight-limit run. No new per-kind term
+(builds, readers outside a session); the matrix's and memtest's per-term checks go;
+red or green is no OOM, the process within its budget, and the tight-limit second run of
+each cold chosen cell; refused, forced in-memory and above-threshold cells run warm on a
+shared copy. The index's cap by the group's memory is a `plan/LATER.md` line, not a
+pending change.
+
+1. **No new lane starts** (the owner, 2026-12-10). The running ones finish: #930, #938
+   and #948 (fix rounds and checks), #947 (Ingest, f2-57's build slice left for last),
+   and Fable's evaluation of the two choices; they merge in batches.
+2. Then **one Fable lane** does it end to end, after #930 and #938 merge: the ADR 0035
+   amendment (and ADR 0031, P-21 where they say it), the report and memtest checks, the
+   tight-limit run and the warm cells of `tools/matrix.py`, and the open boxes it closes
+   (about ten of f2-57), each with its reason; it may use Opus subagents.
+3. Then the code is made safe: the merge gate, `sizes`, the matrix's build and run cells
+   green on the new bound.
+4. Then a **fresh session** re-plans F2 and what follows from the new state.
 
 ## Announced, to be done in a later session
 

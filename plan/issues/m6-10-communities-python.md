@@ -1,7 +1,7 @@
 ---
 title: Communities and their levels in Python: Arrow tables and community views
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:python, P0, risk:low, size:M, later
+labels: type:feature, area:python, P0, risk:low, size:M
 ---
 **Goal.** `g.communities()` returns the approved `Communities` object: per-level Arrow tables, the levels of a node, and each community usable wherever a node set is expected. Story 1 of `docs/api-sketch.md` (file → table of communities) runs from Python.
 
@@ -16,6 +16,10 @@ labels: type:feature, area:python, P0, risk:low, size:M, later
 - `c.table(level)` and `c.nodes(level)`: Arrow tables with the columns of `docs/api-sketch.md` § 3.4 (`community`, `nodes`, `internal_edges`, `external_edges`, `share`, `parent`), lent from the stored columns without a copy.
 - `c.of(nodes)` (level, community, nodes, from level 1 down) and `c.levels`.
 - `c[i]` is a node set: `g.subgraph(c[i])` is a `View` (views in Python come from {{#f2-07-expose-kernels}}), and `c[i].subgraph()` is the same call from the community (r12 T14). The edge count is known from the table for the size guard.
+
+**Decisions.** None new: the object is `docs/api-sketch.md` § 3.4 and § 3.5, approved; `c[i].subgraph()` is in the sketch's list of 2026-12-06. A result of more than one table per key is read from the stored hierarchy (ADR 0033 has one table per result).
+
+**Lane.** Communities in Python (`docs/ROADMAP.md`, "F3's and F4's lanes"): `everygraph-py`, when F2's Exposure and Packages lanes do not hold it, after {{#f2-07-expose-kernels}}. Opus medium (`risk:low`).
 
 **Acceptance criteria**
 - [ ] On the oracle graphs, the tables equal the stored hierarchy column for column (test).

@@ -18,7 +18,7 @@ use everygraph_format::container::Input;
 use everygraph_ingest::build::{
     self, BuildOptions, DirectedFrom, Duplicates, GraphOptions, Sample, SelfLoops,
 };
-use everygraph_ingest::native::{self, Held, Spec};
+use everygraph_ingest::native::{self, Held, Restart, ResumePoint, Spec};
 use everygraph_ingest::parquet;
 use everygraph_ingest::text::{TextError, TextOptions, TextReader};
 use everygraph_io::FileSource;
@@ -217,4 +217,60 @@ pub fn admit(
             .clone();
         Box::new(NotAdmitted { plan, refusal })
     })
+}
+
+/// The summary `summary` of a build's input (a headline, then its lines) as a build that
+/// finds kept work prints it (`docs/ux-contract.md` § 5.4, "On continuing"): the headline
+/// and the line that says it continues, in place of the rest; or for each piece of kept
+/// work it cannot use, the line that says why it starts again, before the rest. A new job
+/// prints the summary as it is. The lines are wrapped to `width`.
+#[must_use]
+pub fn resumed(summary: &str, found: &ResumePoint, width: usize) -> String {
+    let (headline, rest) = summary.split_once('\n').unwrap_or((summary, ""));
+    let ago = crate::text::age(found.stopped.map_or(0, seconds_since));
+    let wrapped = |line: &str| crate::text::wrap("  ", 2, line, width);
+    if !found.restarts.is_empty() {
+        let lines: Vec<String> = found
+            .restarts
+            .iter()
+            .map(|restart| wrapped(&restart_line(*restart, &ago)))
+            .collect();
+        return format!("{headline}\n{}\n{rest}", lines.join("\n"));
+    }
+    if found.kept.is_empty() {
+        return summary.to_owned();
+    }
+    let line = format!("Continuing the run stopped {ago}: the file has not changed since.");
+    format!("{headline}\n{}\n", wrapped(&line))
+}
+
+/// The seconds since `ns`, nanoseconds since 1970-01-01 UTC; 0 where the clock does
+/// not say.
+#[must_use]
+pub fn seconds_since(ns: i64) -> u64 {
+    let now = everygraph_io::now_ns().unwrap_or(ns);
+    u64::try_from(now.saturating_sub(ns) / 1_000_000_000).unwrap_or(0)
+}
+
+/// The line of § 5.4 that says why kept work is not used.
+fn restart_line(restart: Restart, ago: &str) -> String {
+    match restart {
+        Restart::InputChanged => {
+            format!("The file has changed since the run stopped {ago}: starting again.")
+        }
+        Restart::Version(p) => format!(
+            "Everygraph has changed since the run stopped {ago}: starting again from {}.",
+            p.name()
+        ),
+        Restart::Layout(p) => format!(
+            "The kept {} was laid out for a larger memory budget: starting again from {}.",
+            p.name(),
+            p.name()
+        ),
+        Restart::Missing(p) => format!(
+            "Part of the scratch from the run stopped {ago} is missing: starting again \
+             from {}.",
+            p.name()
+        ),
+    }
 }

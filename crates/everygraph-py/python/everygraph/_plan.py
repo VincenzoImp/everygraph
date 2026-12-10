@@ -39,15 +39,15 @@ class Plan:
     @property
     def estimate(self) -> Mapping[str, object]:
         """`peak_memory_bytes`, `scratch_bytes` and `output_bytes`, each a value with its
-        range and basis (`docs/ux-contract.md` P-7); never a time (P-19)."""
+        range and basis; never a time."""
         return types.MappingProxyType(self._doc["estimate"])
 
     @property
     def measured(self) -> Mapping[str, object] | None:
-        """After a run, what the run that made the kept result measured on this machine
-        (`docs/ux-contract.md` P-20): `passes`, `bytes_read`, `read_bytes_per_second`,
-        `compute_seconds_per_gb`, `fixed_seconds`, `elapsed_seconds` and `changes`, each
-        `None` when it was not measured; `None` before a run."""
+        """After a run, what the run that made the kept result measured on this machine:
+        `passes`, `bytes_read`, `read_bytes_per_second`, `compute_seconds_per_gb`,
+        `fixed_seconds`, `elapsed_seconds` and `changes`, each `None` when it was not
+        measured; `None` before a run."""
         measured = self._doc.get("measured")
         return None if measured is None else types.MappingProxyType(measured)
 
@@ -58,7 +58,7 @@ class Plan:
         return None if refusal is None else types.MappingProxyType(refusal)
 
     def to_dict(self) -> dict[str, Any]:
-        """The plan document (`docs/ux-contract.md` § 3.6)."""
+        """The plan document, as `everygraph explain … --json` prints it."""
         return json.loads(json.dumps(self._doc))
 
     def __repr__(self) -> str:

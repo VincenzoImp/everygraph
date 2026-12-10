@@ -330,6 +330,7 @@ fn calls(file: Vec<u8>, case: &Case<'_>, truthful: bool, seen: &mut Outcome) -> 
     };
     let mut graph = planner::GraphFacts {
         directed: case.directed,
+        in_memory: true,
         in_size: stats.in_lists().map(|i| planner::InLists {
             data_bytes: i.data_bytes,
             max_degree: i.max_degree,

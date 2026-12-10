@@ -1,7 +1,7 @@
 ---
 title: Leiden in the operation registry, with counted work, in the CLI
 milestone: F3 · Communities and hierarchy
-labels: type:feature, area:community, P0, risk:medium, size:M, later
+labels: type:feature, area:community, P0, risk:medium, size:M
 ---
 **Goal.** A user runs community detection like any other operation: `everygraph run communities GRAPH` and `g.communities()`. The registry entry declares the counted work, so the planner checks feasibility and names the smallest budget before the run.
 
@@ -15,6 +15,10 @@ labels: type:feature, area:community, P0, risk:medium, size:M, later
 - Counted work, per holder: level-0 state bytes per node (labels, volumes, the per-worker tables, which {{#m4-19-leiden-thread-budget}} makes independent of threads); the level-1 quotient as a bound (at most the level-0 entries; the planner learns the real size at the level boundary, {{#m4-04-ooc-leiden}}); sweeps as a maximum, with the real count reported by the executor (REPORT § 6.3 "Open").
 - Capability sheet: deterministic (`deterministic=True`), exact objective arithmetic (i64 fixed point, ADR text of {{#m4-02-weights-resolution}}), regimes in memory and streamed, stability tier `experimental` until {{#f3-99-close}}.
 - The CLI command and its help, completions and JSON usage are derived from the entry; no per-operation code in `cli` or `py`.
+
+**Decisions.** None new: ADR 0032 (the entry and its counted work) and ADR 0031 (holders as `{least, most, elastic}`) decide the design. The tight plan changes the entry's declared holders (the quotient graphs as elastic holders whose `most` follows the level's counts, the community tables bounded by {{#m4-19-leiden-thread-budget}}), never the planner; a bound that needs a count the planner's view lacks adds that count to the view (the last box). What a user sees of `communities` is decided (`design/DECISIONS.md`, "The parameters and facts of `communities`", 2026-12-01).
+
+**Lane.** Community, block 2 (`docs/ROADMAP.md`, "F3's and F4's lanes"), with {{#m4-19-leiden-thread-budget}}: `everygraph-community`. The box on the planner's view needs the `planner` lock: a box for F2's Planner memory lane ({{#f2-71-planner-memory-findings}}) if this lane cannot take it by path. The stability boxes are measurements: the long-run queue.
 
 **Acceptance criteria**
 - Leiden's fast mode outside its plan: moved to {{#m3-32-kernel-memory-bounds}} (2026-12-08: a no-OOM finding on an operation F2 already ships)

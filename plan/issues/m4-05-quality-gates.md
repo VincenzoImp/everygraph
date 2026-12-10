@@ -1,7 +1,7 @@
 ---
 title: Community quality protocol and references on six graph families
 milestone: F3 · Communities and hierarchy
-labels: type:infra, area:community, P0, risk:medium, size:M, lab-evidence, later
+labels: type:infra, area:community, P0, risk:medium, size:M, lab-evidence
 ---
 **Goal.** One routine measures the quality of our partitions and of the reference tools' partitions, on the same graphs, and records the comparison per release. A change of our deterministic output is never silent.
 
@@ -26,6 +26,10 @@ References with pinned versions, run on this host on the same CSR and preprocess
 
 Gate: a deterministic result is pinned per graph and seed (hash and Q). CI fails when either changes unless the pull request updates the pinned values and adds a FINDINGS line saying why. The comparison with the references is recorded per release, never gated by a fixed ratio (REPORT § 8.2).
 
+**Decisions.** No ADR changes: the protocol is evidence, not a product rule. The pinned-result gate is a check: its row in `docs/checks.md` ("When each check runs") comes with it. A gap is a finding with a cause and an issue, never a bar (`docs/WORKER.md` § 1).
+
+**Lane.** The product Leiden is measured through its registry entry, which exists ({{#f3-01-leiden-registry}}'s first box, 2026-12-08), so this issue no longer waits for that issue's other boxes. Quality (`docs/ROADMAP.md`, "F3's and F4's lanes"): the routine under `oracle/` (Python), the references' specs under `bench/specs/`, a workflow file of its own; no crate. The pinned-result gate is a test of `everygraph-community` and is built by the Community lane's block 2 from this lane's routine. The large runs go to the long-run queue.
+
 **Acceptance criteria**
 - [ ] The routine gives the same numbers for a partition read from any tool's output (test on oracle partitions against scikit-learn and igraph).
 - [ ] The quality table for the six families exists as a result file, with each reference's tool, version, iterations, repetitions and machine named.
@@ -34,4 +38,4 @@ Gate: a deterministic result is pinned per graph and seed (hash and Q). CI fails
 - [ ] The w-karate gap and every other recorded gap name a cause or an open issue.
 - [ ] "No relabelling at ingest" (FINDINGS § M1-14: block order on input ids against a BP and a random stored order, measured on lj and orkut only) is checked on the web, road and weighted families: Q per stored order with the seed spread; a family where a locality order wins beyond the spread is recorded with an issue (2026-12-06)
 
-**Depends on** {{#f3-01-leiden-registry}}, {{#m1-10-graph-families}}
+**Depends on** {{#m1-10-graph-families}}

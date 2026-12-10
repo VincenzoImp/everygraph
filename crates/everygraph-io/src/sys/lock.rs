@@ -93,9 +93,16 @@ pub(crate) fn is_user_mapped(error: &io::Error) -> bool {
 /// every lock in `/proc/locks` with its process and its device and inode. `None`
 /// elsewhere, or when it is not found: `/proc/locks` writes the device of the file
 /// system's superblock, which on btrfs and overlayfs is not the file's `st_dev`.
+///
+/// The kernel walks its list of locks again at each read of `/proc/locks`, about a page
+/// a read, from the line where the last read ended: a lock released meanwhile shifts
+/// the walk, and the line after it is skipped. So a holder not found is looked for
+/// again, a few times, which is what makes it appear: the caller has just seen the lock
+/// held. Large pieces only spare the small first reads of `read_to_string`.
 pub(crate) fn lock_holder(file: &File) -> Option<u32> {
     #[cfg(target_os = "linux")]
     {
+        use std::io::Read as _;
         use std::os::unix::fs::MetadataExt;
         let meta = file.metadata().ok()?;
         // `/proc/locks` writes the device as major:minor in hexadecimal, then the inode.
@@ -105,14 +112,26 @@ pub(crate) fn lock_holder(file: &File) -> Option<u32> {
             libc::minor(meta.dev()),
             meta.ino()
         );
-        let locks = std::fs::read_to_string("/proc/locks").ok()?;
-        locks.lines().find_map(|line| {
-            // `N: FLOCK ADVISORY WRITE PID DEVICE:INODE START END`; a waiter has `->`
-            // after `N:`.
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            match fields[..] {
-                [_, "FLOCK", _, _, pid, at, ..] if at == id => pid.parse().ok(),
-                _ => None,
+        let holder = |locks: &[u8]| {
+            String::from_utf8_lossy(locks).lines().find_map(|line| {
+                // `N: FLOCK ADVISORY WRITE PID DEVICE:INODE START END`; a waiter has
+                // `->` after `N:`.
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                match fields[..] {
+                    [_, "FLOCK", _, _, pid, at, ..] if at == id => pid.parse().ok(),
+                    _ => None,
+                }
+            })
+        };
+        let (mut locks, mut piece) = (Vec::new(), [0_u8; 16 << 10]);
+        (0..4).find_map(|_| {
+            locks.clear();
+            let mut list = File::open("/proc/locks").ok()?;
+            loop {
+                match list.read(&mut piece).ok()? {
+                    0 => break holder(&locks),
+                    n => locks.extend_from_slice(&piece[..n]),
+                }
             }
         })
     }

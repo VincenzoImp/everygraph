@@ -10,6 +10,7 @@ use everygraph_core::{FileBytes, SystemMemory, reserve};
 use everygraph_host::message::{self, Call, LastLine, Problem, Shortfall, Way};
 use everygraph_host::render::{Event, Input, MadeReport, Surface, render};
 use everygraph_host::text::{Style, parse_size, typed};
+use everygraph_io::{PeakKind, ProcessPeak};
 use serde_json::{Value, json};
 
 const STYLES: [Style; 4] = [
@@ -726,6 +727,49 @@ Nothing was changed.
             ["EVERYGRAPH_MEMORY=16GB"; 2],
             ["leave out EVERYGRAPH_MEMORY"; 2]
         ]
+    );
+}
+
+/// The note of a process above its budget says that the rest of its peak, beyond what
+/// the run held, are pages of the graph file (`design/preview/friction.md`, F2): it is
+/// said only when the pages of the file that the process holds are no less than that
+/// rest. Not when other memory made the peak (an interpreter's 44.4 MB over a file of
+/// 15.2 MB), when the file's pages cannot be counted, when the peak is within the budget
+/// (the pages are then not read), or of a peak that is not of resident pages.
+#[test]
+fn the_memory_note_is_said_only_when_the_graph_file_holds_the_rest() {
+    const MB: u64 = 1_000_000;
+    let note = |(kind, peak, pages, held, budget): (_, u64, Option<u64>, u64, u64)| {
+        let peak = ProcessPeak { kind, bytes: peak };
+        message::memory_note(peak, || pages, (held, budget), "g.eg")
+    };
+    let resident = PeakKind::Resident;
+    assert_eq!(
+        note((resident, 30 * MB, Some(10 * MB), 20 * MB, 24 * MB)).as_deref(),
+        Some(
+            "the process peaked at 30.0 MB resident: the run held 20.0 MB, within its 24.0 MB \
+             budget; the rest are pages of g.eg that the system can drop"
+        )
+    );
+    let unsaid = [
+        // One byte of the rest is not of the file; the peak less the file is within the
+        // budget, but the rest is what the run did not hold.
+        (resident, 30 * MB, Some(10 * MB - 1), 20 * MB, 24 * MB),
+        (resident, 44_400_000, Some(15_200_000), 650_000, 32 * MB),
+        (resident, 30 * MB, None, 20 * MB, 24 * MB),
+        (PeakKind::Commit, 30 * MB, Some(10 * MB), 20 * MB, 24 * MB),
+    ];
+    for case in unsaid {
+        assert_eq!(note(case), None, "{case:?}");
+    }
+    let within = ProcessPeak {
+        kind: resident,
+        bytes: 24 * MB,
+    };
+    let unread = || panic!("the pages of the file are read only past the budget");
+    assert_eq!(
+        message::memory_note(within, unread, (20 * MB, 24 * MB), "g.eg"),
+        None
     );
 }
 

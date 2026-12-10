@@ -207,6 +207,20 @@ impl Info<'_> {
         }
     }
 
+    /// The edge column declared at ingest for `role` (`weight`, `time`), if any.
+    fn edge_column(&self, role: &str) -> Option<&str> {
+        Some(self.parameter(role)).filter(|name| !name.is_empty())
+    }
+
+    /// The declared edge columns with their roles: `value (weight), block_time (time)`.
+    fn columns_text(&self) -> String {
+        ["weight", "time"]
+            .into_iter()
+            .filter_map(|role| Some(format!("{} ({role})", printable(self.edge_column(role)?))))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     fn input_name(&self) -> Option<String> {
         let input = self.record.inputs.first()?;
         let name = Path::new(&input.name)
@@ -244,6 +258,10 @@ impl Info<'_> {
             self.edges_text(style)
         );
         let _ = writeln!(t, "  {}{}", label("ids"), self.ids_text());
+        let columns = self.columns_text();
+        if !columns.is_empty() {
+            let _ = writeln!(t, "  {}{columns}", label("columns"));
+        }
         let reclaimable = file.reclaimable_bytes();
         let _ = write!(
             t,
@@ -395,6 +413,8 @@ impl Info<'_> {
                 "self_loops": Some(self.parameter("self_loops")).filter(|p| !p.is_empty()),
                 "duplicates": Some(self.parameter("duplicates")).filter(|p| !p.is_empty()),
                 "ids": self.ids_text(),
+                "weight": self.edge_column("weight"),
+                "time": self.edge_column("time"),
             },
             "build": {
                 "engine": record.engine,

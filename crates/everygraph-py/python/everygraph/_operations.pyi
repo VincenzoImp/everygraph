@@ -30,9 +30,9 @@ class Operations:
             personalize: restart at these nodes only; such a result is not kept in the file
             precision: 64-bit or 32-bit state
             tol: stop when the sum of absolute changes is below it, not scaled by the number of nodes (unlike NetworkX); at least 0
-            weight: True: a pair counts its edges. False: each pair counts 1. Weight columns are not read yet: a named column, or the graph's own with True, is refused (§ 2.4)
+            weight: True: a pair counts its edges. False: each pair counts 1. Weight columns are not read yet: a named column, or the graph's own with True, is refused
 
-        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call.
         """
 
     def communities(self, *, method: Literal["leiden"] = "leiden", resolution: float = 1.0, objective: Literal["modularity", "cpm"] = "modularity", iterations: int = 1, weight: bool | str = True, deterministic: bool = True, seed: int = 0, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
@@ -54,11 +54,11 @@ class Operations:
             resolution: larger gives more, smaller communities; between 0 and 8191
             objective: what is maximized: modularity, or the Constant Potts Model
             iterations: iterations of Leiden; at least 1
-            weight: True: a pair counts its edges. False: each pair counts 1. Weight columns are not read yet: a named column, or the graph's own with True, is refused (§ 2.4)
+            weight: True: a pair counts its edges. False: each pair counts 1. Weight columns are not read yet: a named column, or the graph's own with True, is refused
             deterministic: the same communities at any thread count; false is faster and changes from run to run
             seed: seeds the visiting order, the sub-rounds and the ties; at least 0
 
-        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call.
         """
 
     def bfs(self, source: Node, *, max_hops: int | None = None, direction: Literal["out", "in", "both"] = "out", memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
@@ -77,7 +77,7 @@ class Operations:
             max_hops: stop at this distance
             direction: the edges followed on a directed graph
 
-        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call.
         """
 
     def components(self, *, strong: bool = False, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
@@ -97,7 +97,7 @@ class Operations:
             Columns: `node`, `component`.
                 component: the number of the node's strong component, from 0 by decreasing size
 
-        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call.
         """
 
     def kcore(self, *, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
@@ -109,7 +109,7 @@ class Operations:
         `meta` has:
             largest_core: the largest core number
 
-        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call.
         """
 
     def degrees(self, *, nodes: Nodes | None = None, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
@@ -124,7 +124,7 @@ class Operations:
         Parameters:
             nodes: the nodes given, in that order; every node when left out
 
-        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call.
         """
 
     def triangles(self, *, use_direction: bool = False, memory: Size | None = None, threads: int | None = None, dry_run: bool = False, progress: ProgressArg = True) -> Table | Plan:
@@ -146,5 +146,5 @@ class Operations:
                 clustering: the arcs among the node's neighbours in either direction, over their ordered pairs; 0 below two neighbours
             `meta` has none of the facts above.
 
-        With `memory`, `threads`, `dry_run` and `progress` as every planned call (§ 2.4).
+        With `memory`, `threads`, `dry_run` and `progress` as every planned call.
         """

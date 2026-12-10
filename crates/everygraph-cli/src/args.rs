@@ -137,7 +137,7 @@ pub(crate) struct Common {
 }
 
 /// The options of `explain`, which writes nothing and shows no progress: those of
-/// [`Common`] that change a plan, and `--json`.
+/// [`Common`] that change a plan, and `--json`. `--out` is planned, not written.
 #[derive(Clone, Debug, clap::Args)]
 pub(crate) struct Planned {
     #[arg(long, short = 'm', value_name = "SIZE", value_parser = memory)]
@@ -146,6 +146,8 @@ pub(crate) struct Planned {
     threads: Option<NonZeroUsize>,
     #[arg(long)]
     json: bool,
+    #[arg(long, short = 'o', value_name = "FILE")]
+    out: Option<PathBuf>,
 }
 
 impl From<Planned> for Common {
@@ -154,6 +156,7 @@ impl From<Planned> for Common {
             memory: p.memory,
             threads: p.threads,
             json: p.json,
+            out: p.out,
             ..Self::default()
         }
     }
@@ -355,7 +358,7 @@ mod tests {
     }
 
     /// Each usage error in the words of `docs/ux-contract.md` § 6.1. `explain` writes
-    /// nothing and shows no progress, so it has no `--out`, `--overwrite` or `--progress`.
+    /// nothing and shows no progress, so it has no `--overwrite` or `--progress`.
     #[test]
     fn errors_are_said_in_the_words_of_the_contract() {
         let cases: &[(&[&str], &str)] = &[
@@ -383,10 +386,6 @@ mod tests {
             (
                 &["ingest", "a.txt", "--directed", "--undirected"],
                 "--directed cannot be used with --undirected.",
-            ),
-            (
-                &["explain", "pagerank", "g.eg", "--out", "plain"],
-                "Unknown option --out.",
             ),
             (
                 &["explain", "pagerank", "g.eg", "--overwrite", "plain"],

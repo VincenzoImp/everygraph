@@ -6,7 +6,8 @@
 - **Amended:** 2026-12-09, by the third slice of `f2-57-reserve-counts-what-the-plan-holds`: the plan counts no room for file pages (decision 9; Evidence, "A run on the map at its smallest budget"). The same day, by its slice of the index's term: where no plan fits on the fewest threads, a stream reads direct when its budget does not hold the stream that reads through the page cache, and what differs where direct reads are not possible or are served through the page cache (decision 7; Evidence, "A direct stream at its smallest budget"). The same day, by its slice of the build: a build maps only the kept copy of its identifier dictionary, and reads its other files by positional reads (decisions 3 and 4; Evidence, "A build's page tables"). The same day, by its slice of a
 process that keeps a graph open: a plan counts what the earlier runs of its session left
 held of the graph file, and a stream that reads direct for its budget runs on one thread
-(decisions 3 and 7)
+(decisions 3 and 7). 2026-12-10, by the planner's slice: a kept result and a graph that
+was never written count what they hold (decision 3)
 
 ## Context
 
@@ -95,8 +96,15 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    open graph, keeps the most that its runs held in each term, and every later plan of
    the session counts at least that: a stream after a run on the map counts the whole
    file in both terms, and a direct stream after a stream through the page cache counts
-   the whole file in the index. A refused plan and a kept result read no edges and leave
-   nothing. A build uses the same function with its own figures (the kept identifier
+   the whole file in the index. The session ends when the graph is closed, and the
+   index outlives it: a graph opened again in the same process starts with nothing
+   left (P-21 says what that does not cover). A refused plan reads no edges and leaves
+   nothing. A plan that serves a kept result reads no edges: it counts the file less the
+   data part, and in the index the result's bytes, which a file read again serves
+   through the page cache. That index stays charged, and the session does not count it
+   yet (`f2-57-reserve-counts-what-the-plan-holds`).
+   A graph that was never written is memory of the process: it counts in the page
+   tables alone. A build uses the same function with its own figures (the kept identifier
    dictionary it maps; its input, its scratch and its output through the page cache):
    there is no second formula.
 4. **Avoid before count.** A new charge of the kernel is first removed by the way the
@@ -135,14 +143,19 @@ terms and a margin, watched while a run goes, and verified on named systems.**
    follows the read mode (decision 3). So that the smallest budget does not follow the
    free memory too, a stream reads direct where no plan fits on the fewest threads the
    call takes and its budget does not hold there the stream that reads through the
-   page cache. Above that budget the threads fall first, as for any plan that does not
-   fit: a direct read costs time where the page cache would serve the passes
-   (decision 4). Below that budget the direct stream runs on one thread, also where it
-   fits on more (on a data part of 20 GB the index is 46 MB, more than a thread costs:
-   arithmetic). At that budget the plan is the stream through the page cache on one
-   thread, so a direct stream on more threads would lose them to a larger budget, and a
-   budget that a refusal names, rounded up to a value that can be typed, could run on
-   fewer threads than the budget named. Threads never fall as the budget grows. What
+   page cache. Let S be the smallest budget of that stream, the one through the page
+   cache on the fewest threads the call takes. From S on the threads fall first, as for
+   any plan that does not fit: a direct read costs time where the page cache would
+   serve the passes (decision 4). Below S the direct stream runs on the fewest threads
+   the call takes, also where it fits on more (on a data part of 20 GB the index is
+   46 MB, more than a thread costs: arithmetic). At S the plan is the stream through
+   the page cache on the fewest threads, so a direct stream on more threads would lose
+   them to a larger budget, and a budget that a refusal names, rounded up to a value
+   that can be typed, could run on fewer threads than the budget named. Threads never
+   fall as the budget grows. Where the session's earlier runs left the index of the
+   data part charged (decision 3), a direct stream counts it too and needs no less: no
+   budget below S runs then, and the plan refused there is the stream through the page
+   cache. What
    differs is what the file allows, not what is free: where direct
    reads are not possible (macOS, Windows, a file system held in memory such as tmpfs,
    one that refuses them), a stream reads through the page cache at every budget, and

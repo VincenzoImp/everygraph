@@ -82,8 +82,9 @@ These rules apply to everything in §§ 3–6.
   `export`); the plan with `--dry-run`; the error document of § 6.1 when the command
   fails or is refused, a usage error included; the stop document of § 5.4 when it is
   stopped (exit status 130 or 143). Standard error keeps the plan, progress and
-  warnings (with `--dry-run --json`, the text of the plan); it does not repeat the
-  final message.
+  warnings; it does not repeat the final message. A plan asked for on its own
+  (`--dry-run --json`, `explain --json`) is the document alone: standard error is
+  empty.
 - **S-3** A library call prints only through the progress channel, and only when
   `progress=True` (the default). `progress=False` prints nothing; `progress=f` sends
   the events of § 4.6 to `f` and prints nothing. Results never print themselves. The
@@ -313,9 +314,12 @@ Linux) does not hold them all. Or no plan fits on the fewest threads the operati
 takes, and the budget does not hold that stream there: its reserve counts the page
 cache's index of the edges (the edge bytes / 435, P-21) and a direct stream's does not,
 so the smallest budget of a stream is the direct one's, the same whatever memory is free
-(ADR 0035, decision 7). Above it, the threads fall before a stream reads direct; below
-it, the direct stream runs on one thread, so that threads never fall as the budget
-grows. A few cached pages, such as the read-ahead of opening the file's index, do not
+(ADR 0035, decision 7). From the smallest budget of the stream that reads through the
+page cache on the fewest threads the operation takes, the threads fall before a stream
+reads direct; below that budget, the direct stream runs on the fewest threads the
+operation takes, so that threads never fall as the budget grows. Where the earlier calls
+on the graph left the index of the edges charged (P-21), a direct stream counts it too
+and needs no less: the stream stays `buffered`. A few cached pages, such as the read-ahead of opening the file's index, do not
 decide. It reads `buffered` otherwise, because the page cache then serves the repeated
 passes and the repeated calls; the number of passes does not decide. Direct reads are
 used on Linux only: macOS, Windows, a graph file on a file system held in memory (tmpfs,
@@ -545,8 +549,10 @@ Rules for the lines:
 
   The heap beyond the ledger is a count. The command line and the Python module have
   one allocator (`everygraph_io::Heap`, ADR 0031): it maps every block of 128 KiB or
-  more, so no large block of the engine reaches the system allocator, and it counts the
-  bytes it holds (mapped blocks exactly, smaller ones within 128 KiB a live thread). The most bytes it held beyond the ledger during a run is the
+  more and, on Unix, serves the blocks from a page up from slabs of its own, so only
+  blocks below a page of the engine reach the system allocator, and it counts the
+  bytes it holds (mapped blocks and slots exactly, the system allocator's within
+  128 KiB a live thread). The most bytes it held beyond the ledger during a run is the
   run fact `untracked_peak_bytes` (`meta.run`; `untracked_peak_bytes` of a Python read),
   absent where no allocator counts (wasm32, a Rust program with an allocator of its
   own). The ledger is every reservation of the process, a call's claim and the
@@ -564,12 +570,17 @@ Rules for the lines:
   read 0 for the ptwiki clickstream ×4 and its three kernels at 1 and 16 threads, and
   for pagerank on soc-Epinions1 where the command line reads 86 kB: the graph and the
   results a Python process keeps hold reservations larger than what they use.
-  In the command line, no large block reaches the system allocator, so glibc's
-  thresholds stay at 128 KiB. In Python the host's own code frees large glibc blocks
-  and raises them for the whole process, and glibc may then keep the engine's small
-  blocks after they are freed. Neither that nor what the system allocator keeps of
-  freed small blocks is in the count: the reserve covers them, and the matrix's
-  anonymous peaks check them.
+  A freed slot of a slab is free for every thread, and the pages of freed slots go
+  back to the system once they pass 2 MiB: what the allocator keeps of freed blocks
+  from a page up is at most that, on every thread count. glibc kept them in each thread's heap
+  below any small block made later: 39 to 57 MB beyond the ledger's peak in the build
+  of dblp-author-paper on 8 threads, against 0 with the slabs (exploratory,
+  `docs/FINDINGS.md`, "Memory and native I/O").
+  In the command line, no block of a page or more reaches the system allocator, so
+  glibc's thresholds stay at 128 KiB. In Python the host's own code frees large glibc
+  blocks and raises them for the whole process. What the system allocator keeps of
+  freed blocks below a page, and the 2 MiB of freed slots, are not in the count: the reserve
+  covers them, and the matrix's anonymous peaks check them.
   - *`(m + l) / 511`, page tables, at the most.* An 8-byte entry for each 4 KiB page
     of a mapped graph file and of the ledger's memory, and for each table of 512
     entries an entry in the level above, up to the top (`1/512 + 1/512² + …`); fewer
@@ -593,9 +604,13 @@ Rules for the lines:
     index, the bytes of files that the plan reads through the page cache, mapped or
     buffered. A part that the plan reads direct counts in neither, and a build counts
     its own files with the same function (ADR 0035). A plan that reads the edges
-    through the graph file's map counts the file in both terms. A streamed plan does
-    not read the data part through the map: it reads it by positional reads, and its
-    page tables' term counts the rest of the file alone. Its index's term counts the
+    through the graph file's map counts the file in both terms. A plan that serves a
+    kept result reads no edges: it counts the file less the data part in both terms,
+    and the result's bytes in the index too, since a file read again for the results
+    committed since it was opened serves them through the page cache. A graph that was
+    never written is memory of the process: it counts in the page tables alone. A
+    streamed plan does not read the data part through the map: it reads it by
+    positional reads, and its page tables' term counts the rest of the file alone. Its index's term counts the
     whole file when those reads go through the page cache, and the rest of the file
     alone when they are direct (§ 3.2). Where direct reads are not possible, a stream
     counts the index of the data part at every budget. In a process that keeps a
@@ -605,7 +620,10 @@ Rules for the lines:
     charged. So after a call on the map a stream counts the whole file in both terms,
     and after a stream through the page cache a direct stream counts the whole file
     in the index: its smallest budget is larger than in a new process by those terms.
-    What a point query or an export reads through the map is not counted yet
+    The index stays charged after the graph is closed, and a graph opened again starts
+    with nothing left: a direct stream on a file that the same process read through the
+    page cache under an earlier open can hold the index that its reserve does not count.
+    What a point query or an export reads through the map is not counted yet either
     (`f2-57-reserve-counts-what-the-plan-holds`). A file system that serves a
     direct open through the page cache (ext4 with `data=journal`, fs-verity, inline
     data, or fscrypt without inline encryption; btrfs for compressed extents; f2fs for
@@ -640,9 +658,9 @@ Rules for the lines:
   charged to the limit and cannot be dropped until the drive has them. They stay in the
   room the limit leaves beside the ledger: a write past that room waits until the
   files with the most such bytes are written back. A part of a claim not used yet is
-  room until the call uses it. A spill file sealed for reading keeps its count with its
-  map, so the seal does not wait for the drive. With no limit, nothing is written back
-  and nothing waits. Each write is cut into
+  room until the call uses it. A writeback that fails fails every later write and sync
+  of its file, so no output is renamed as durable without its pages. With no limit,
+  nothing is written back and nothing waits. Each write is cut into
   pieces of 256 KiB, so the count passes the room by at most one piece per thread that
   writes, which the thread's 2 MiB holds. In Python
   the budget is the engine's: what the host program allocates itself is not counted.
@@ -661,7 +679,7 @@ Rules for the lines:
 
   | System | What holds for the process | Kind | Evidence (exploratory; rows under `bench/results/matrix/exploratory/`) |
   |---|---|---|---|
-  | Linux on x86-64, kernel 6.12, cgroup v2, pages of 4 KiB, ext4; the process alone in a control group whose hard limit is the budget | No OOM kill at a budget that a plan names | enforced | This host: the no-OOM suite (`crates/everygraph-memtest/tests/cgroup.rs`); `20261201T095800Z-runner-reserve-host-linux-x86_64` (10 graphs, 1 to 16 threads); com-friendster, a file of 10.7 GB read cold, at its smallest budget (PR #846) |
+  | Linux on x86-64, kernel 6.12, cgroup v2, pages of 4 KiB, ext4; the process alone in a control group whose hard limit is the budget | No OOM kill at a budget that a plan names | enforced | This host: the no-OOM suite (`crates/everygraph-memtest/tests/cgroup.rs`); `20261201T095800Z-runner-reserve-host-linux-x86_64` (10 graphs, 1 to 16 threads); com-friendster, a file of 10.7 GB read cold, at its smallest budget on the map (PR #846); its stream read direct at 2,313,211,225 bytes, the smallest budget that the planner of PR #895 (600ac6366) named, which counted the whole file's index (`20261209T124652Z-stream-smallest-linux-x86_64`). The planner now names 2,289,484,998 bytes, not yet run (`f2-57-reserve-counts-what-the-plan-holds`) |
   | Linux on the GitHub runners `ubuntu-24.04` (x86-64) and `ubuntu-24.04-arm`, kernel 7.0, cgroup v2, pages of 4 KiB; the same limit | The same | enforced | `20261201T103000Z-runner-reserve-ubuntu-24.04` and `-ubuntu-24.04-arm`: 10 small graphs, 1 to 4 threads, no file read cold; the file system is not recorded |
   | Windows Server 2025 (`windows-latest`); a job object whose memory limit is the budget | The peak commit charge within the budget, and no commit refused | enforced, in the matrix | `20261201T103000Z-runner-reserve-windows-latest` (10 small graphs, 1 to 4 threads, before the job object); matrix run 47655792111 (with it) |
   | macOS on arm64, Darwin 25.6, pages of 16 KiB (`macos-latest`) | The peak footprint within the budget; nothing enforces it | measured | `20261206T152248Z-runner-footprint-macos-latest`: 3 small graphs, 1 and 3 threads. The footprint beyond the ledger, 2 to 22 MiB, has no cause yet (`f2-21-cgroup-monitor`) |
@@ -3055,7 +3073,7 @@ in `docs/api-sketch.md` § 2.7):
 | `OutputExists` | `FILE exists and holds another graph.` or `FILE exists and was not written by Everygraph.` |
 | `CorruptFile` | `FILE is damaged.` |
 | `IoError` (command line only; in Python the operating system's own `OSError` subclass — `FileNotFoundError`, `PermissionError`, … — with its own text) | `Cannot read FILE: REASON.` or `Cannot write FILE: REASON.`, the reason as the operating system gives it |
-| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16), `EVERYGRAPH_MEMORY=X is not a size, such as 8GB.` |
+| `UsageError` (command line only; in Python the same case is a `TypeError` or `ValueError` with the same text) | the one thing that is wrong: `Unknown option --memroy.`, `The memory budget is more than this machine has.` (P-16), `EVERYGRAPH_MEMORY=X is not a size, such as 8GB.`, `run bfs takes the GRAPH first, then the NODE.` (when the graph named is not a file and the node is; its way forward is the command with the two swapped) |
 | `EverygraphError` (no more specific class) | one sentence of what, for example `Another run of this job is in progress.` |
 
 **Worked example: invalid input rows.** Each problem is located as `file:line`, the line
@@ -3211,6 +3229,7 @@ Plain sentences with no symbol, each fixed:
 | Dry run | `Dry run: nothing was written.` |
 | A file was up to date | `transfers.eg is up to date with transfers.parquet: opened, not rebuilt.` |
 | A result came from the file | `full result: transfers.eg (cached) · export with --out pagerank.parquet` (dim, under a table on a terminal) |
+| The process peaked above its budget, as the system counts its resident pages, and the pages of the graph file that it holds are no less than the rest | `the process peaked at 9.4 GB resident: the run held 3.9 GB, within its 4.0 GB budget; the rest are pages of lj.eg that the system can drop` (dim, under the result on standard error, without `--json`). Never where the words would be false: of a graph file held in memory (tmpfs), whose pages the system cannot drop; where the system does not count the pages of the file (outside Linux); in Python, where the interpreter's memory is outside the ledger |
 | Serving the map | `Serving on http://127.0.0.1:7461 (this computer only) — opening your browser.` then `Ctrl-C to stop.` (dim) |
 
 ### 6.4 Exit status
