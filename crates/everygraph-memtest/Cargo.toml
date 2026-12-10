@@ -14,7 +14,6 @@ publish = false
 [dependencies]
 # The operations under test, through the entry points that the command line and the
 # Python module call.
-everygraph-community = { path = "../everygraph-community" }
 everygraph-core = { path = "../everygraph-core", features = ["parallel"] }
 everygraph-engine = { path = "../everygraph-engine" }
 everygraph-format = { path = "../everygraph-format" }

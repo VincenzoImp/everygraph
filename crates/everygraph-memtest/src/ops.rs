@@ -8,29 +8,25 @@ use std::fmt::Debug;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use everygraph_community::Mode;
-use everygraph_core::{ByteSource, FileBytes, Memory, MemoryError};
+use everygraph_core::{ByteSource, FileBytes, Memory, MemoryError, ReadMode, ReadModes};
 use everygraph_engine::planner;
-use everygraph_engine::run::Call;
-use everygraph_format::container::{Container, Provenance, compact};
+use everygraph_engine::run::{self, Call, FileAdjacency, RunError, Session};
+use everygraph_format::container::{
+    Container, Entry as ContainerEntry, Kind, Provenance, Writer, compact,
+};
 use everygraph_format::verify::{Depth, verify};
 use everygraph_ingest::build::{
     BuildError, BuildOptions, GraphOptions, OUT_DATA, OUT_INDEX, Progress, Sample, SampleError,
     Silent,
 };
-use everygraph_ingest::graph::{Graph, OpenError};
+use everygraph_ingest::graph::{Graph, OpenError, Stats};
 use everygraph_ingest::ids::{DictionaryError, IdColumnType, Key, KeySource, build_dictionary};
 use everygraph_ingest::native::{Job, JobScratch, Output, Spec, WriteError, write};
 use everygraph_ingest::text::{Delimiter, Header, TextError, TextOptions, TextReader};
-use everygraph_io::{FileSink, FileSource, MmapSource};
-use everygraph_kernels::components::{self, WccOptions};
-use everygraph_kernels::degrees::{self, Loop};
-use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Settings, Source};
-use everygraph_kernels::kcore;
-use everygraph_kernels::operation::Value;
-use everygraph_kernels::pagerank::{self, PageRank};
+use everygraph_io::{FileRange, FileSink, MmapSource};
+use everygraph_kernels::edge_map::{Compressed, EdgeMap, Error, Settings};
+use everygraph_kernels::operation::{Entry, Representation, Value};
 use everygraph_kernels::sssp::{Sssp, sssp};
-use everygraph_kernels::traversal::{Bfs, bfs};
 
 use crate::graphs::Recipe;
 
@@ -62,6 +58,31 @@ const KEY_CHUNK: usize = 1 << 12;
 
 const EDGES: &str = "edges.txt";
 const GRAPH: &str = "graph.eg";
+const DIRECTED: &str = "directed.eg";
+const NO_IN_LISTS: &str = "no-in-lists.eg";
+
+/// A graph file, mapped as the command line maps it, and its data part for the
+/// positional reads of a streamed plan.
+#[derive(Debug)]
+struct GraphFile {
+    map: MmapSource,
+    part: FileRange,
+}
+
+impl GraphFile {
+    fn open(path: &Path) -> Self {
+        let map = MmapSource::open(path).expect("the graph file");
+        let file = std::fs::File::open(path).expect("the graph file");
+        let data = Container::open(&map)
+            .and_then(|c| {
+                c.section(OUT_DATA)
+                    .map(|d| d.offset()..d.offset() + d.len())
+            })
+            .expect("the data part");
+        let part = FileRange::new(&file, data).expect("the data part");
+        Self { map, part }
+    }
+}
 
 /// What an operation reads: files in a directory, opened. Made outside the measurement.
 #[derive(Debug)]
@@ -71,10 +92,12 @@ pub struct Input {
     /// Nodes of the graph.
     pub nodes: u32,
     text: MmapSource,
-    graph: MmapSource,
-    /// The graph file opened for positional reads, as Python opens it for a streamed
-    /// run.
-    file: Container<FileSource>,
+    /// The graph, undirected.
+    graph: GraphFile,
+    /// The same edges, directed, with the in-adjacency a build writes.
+    directed: GraphFile,
+    /// The directed graph without its in-adjacency.
+    no_in_lists: GraphFile,
     costs: Vec<f64>,
     lines: Vec<usize>,
 }
@@ -89,8 +112,8 @@ impl Input {
         Self::of_text(&recipe.text(), dir)
     }
 
-    /// Writes the edge list `text` and the files made from it into `dir` (made if
-    /// needed) and opens them.
+    /// Writes the edge list `text` and the graph files made from it, undirected and
+    /// directed, into `dir` (made if needed) and opens them.
     ///
     /// # Panics
     ///
@@ -101,15 +124,18 @@ impl Input {
         let text = MmapSource::open(dir.join(EDGES)).expect("the edge list");
         let scratch = dir.join("scratch");
         std::fs::create_dir_all(&scratch).expect("the scratch directory");
-        ingest_into(
-            &text,
-            &Memory::unlimited(),
-            &scratch,
-            &dir.join(GRAPH),
-            (THREADS, false),
-        )
-        .expect("the build");
+        for (name, directed) in [(GRAPH, false), (DIRECTED, true)] {
+            ingest_into(
+                &text,
+                &Memory::unlimited(),
+                &scratch,
+                &dir.join(name),
+                (THREADS, directed),
+            )
+            .expect("the build");
+        }
         std::fs::remove_dir(&scratch).expect("an empty scratch directory");
+        without_in_lists(&dir.join(DIRECTED), &dir.join(NO_IN_LISTS));
         Self::reopen(dir)
     }
 
@@ -120,8 +146,8 @@ impl Input {
     /// If its files cannot be read.
     pub fn reopen(dir: &Path) -> Self {
         let text = MmapSource::open(dir.join(EDGES)).expect("the edge list");
-        let graph = MmapSource::open(dir.join(GRAPH)).expect("the graph file");
-        let g = Graph::open(&graph, &Memory::unlimited()).expect("the graph");
+        let graph = GraphFile::open(&dir.join(GRAPH));
+        let g = Graph::open(&graph.map, &Memory::unlimited()).expect("the graph");
         let (nodes, entries) = (g.nodes(), g.index().entries());
         drop(g);
         Self {
@@ -130,45 +156,63 @@ impl Input {
             lines: line_starts(text.as_slice().unwrap_or_default()),
             text,
             graph,
-            file: FileSource::open(dir.join(GRAPH))
-                .and_then(|f| Container::open(f).map_err(std::io::Error::other))
-                .expect("the graph file"),
+            directed: GraphFile::open(&dir.join(DIRECTED)),
+            no_in_lists: GraphFile::open(&dir.join(NO_IN_LISTS)),
             costs: (0..entries).map(|e| 1.0 + (e % 7) as f64).collect(),
         }
     }
 
-    /// The budget in which an operation on this input on `threads` threads has `ledger`
-    /// bytes for its ledger, beside its reserve (`docs/ux-contract.md` P-21).
+    /// The graph file `op` reads: the directed one for a call that runs on it alone.
+    fn graph_of(&self, op: Op) -> &GraphFile {
+        match op {
+            Op::Call(
+                Called {
+                    on: On::Directed, ..
+                },
+                _,
+            ) => &self.directed,
+            Op::Call(
+                Called {
+                    on: On::NoInLists, ..
+                },
+                _,
+            ) => &self.no_in_lists,
+            _ => &self.graph,
+        }
+    }
+
+    /// The budget in which `op` on this input has `ledger` bytes for its ledger, beside
+    /// its reserve (`docs/ux-contract.md` P-21).
     #[must_use]
-    pub fn budget_for(&self, ledger: u64, threads: NonZeroUsize) -> u64 {
+    pub fn budget_for(&self, ledger: u64, op: Op) -> u64 {
         ledger.saturating_add(everygraph_core::reserve(
-            threads.get(),
-            self.files(),
+            op.threads().get(),
+            self.files(op),
             ledger,
         ))
     }
 
-    /// The ledger of an operation on this input on `threads` threads within `budget`.
+    /// The ledger of `op` on this input within `budget`.
     #[must_use]
-    pub fn ledger_within(&self, budget: u64, threads: NonZeroUsize) -> u64 {
-        everygraph_core::ledger_within(budget, threads.get(), self.files())
+    pub fn ledger_within(&self, budget: u64, op: Op) -> u64 {
+        everygraph_core::ledger_within(budget, op.threads().get(), self.files(op))
     }
 
-    /// The reserve of a run on `threads` threads (`docs/ux-contract.md` P-21): what
-    /// `budget` leaves beside its ledger, or with no budget the reserve of a ledger of
-    /// `ledger` bytes; both with the graph file mapped.
+    /// The reserve of `op` (`docs/ux-contract.md` P-21): what `budget` leaves beside its
+    /// ledger, or with no budget the reserve of a ledger of `ledger` bytes; both with the
+    /// graph file mapped.
     #[must_use]
-    pub fn reserve(&self, budget: Option<u64>, ledger: u64, threads: NonZeroUsize) -> u64 {
+    pub fn reserve(&self, budget: Option<u64>, ledger: u64, op: Op) -> u64 {
         budget.map_or_else(
-            || everygraph_core::reserve(threads.get(), self.files(), ledger),
-            |b| b - self.ledger_within(b, threads),
+            || everygraph_core::reserve(op.threads().get(), self.files(op), ledger),
+            |b| b - self.ledger_within(b, op),
         )
     }
 
-    /// The graph file, which a run reads through its map.
+    /// The graph file that `op` reads through its map.
     #[must_use]
-    pub fn files(&self) -> FileBytes {
-        FileBytes::mapped(self.graph.len())
+    pub fn files(&self, op: Op) -> FileBytes {
+        FileBytes::mapped(self.graph_of(op).map.len())
     }
 
     /// Heap bytes the input holds: what a child process holds before the operation.
@@ -176,6 +220,27 @@ impl Input {
     pub fn heap_bytes(&self) -> u64 {
         ((self.costs.len() + self.lines.len()) * 8) as u64
     }
+}
+
+/// Copies the graph file `from` to `to` without the sections of its in-adjacency, as a
+/// file built without them. The copy replaces `to` whole, as a build does, so that a map
+/// of an earlier `to` stays as it was.
+fn without_in_lists(from: &Path, to: &Path) {
+    let map = MmapSource::open(from).expect("the directed graph file");
+    let from = Container::open(&map).expect("the directed graph file");
+    let written = to.with_extension("partial");
+    let sink = FileSink::create(&written).expect("a file");
+    let mut writer = Writer::create(sink).expect("a writer");
+    let mut order: Vec<&ContainerEntry> = from.entries().iter().collect();
+    order.sort_by_key(|e| (e.kind != Kind::PROVENANCE, e.offset));
+    for entry in order
+        .iter()
+        .filter(|e| !e.name.starts_with("adjacency.in."))
+    {
+        writer.copy_section(&from, &entry.name).expect("a section");
+    }
+    writer.commit().expect("the file");
+    std::fs::rename(&written, to).expect("the copy in place");
 }
 
 /// Where each chunk of [`KEY_CHUNK`] lines starts, and the end.
@@ -379,37 +444,116 @@ impl KeySource for Keys<'_> {
     }
 }
 
-/// How a kernel reads its lists.
+/// How a call reads its lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Regime {
     /// The compressed lists of the graph file, mapped (the in-memory mode, D11).
     Mapped,
-    /// The compressed lists of the graph file, read by positional reads in windows of
-    /// the smallest size (the semi-external mode).
+    /// The compressed lists of the graph file, read by buffered positional reads in
+    /// windows (the semi-external mode).
     Streamed,
 }
 
-/// A kernel of `everygraph-kernels`.
+impl Regime {
+    /// The planner's regime.
+    const fn planned(self) -> planner::Regime {
+        match self {
+            Self::Mapped => planner::Regime::Mapped,
+            Self::Streamed => planner::Regime::Streamed,
+        }
+    }
+}
+
+/// The graph file a call runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kernel {
-    /// `PageRank`, f64.
-    PageRank,
-    /// BFS from node 0, with parents.
-    Bfs,
-    /// BFS from node 0, hops only.
-    Hops,
-    /// SSSP from node 0.
-    Sssp,
-    /// Weakly connected components, numbered.
-    Wcc,
-    /// Core numbers.
-    KCore,
-    /// Degrees.
-    Degrees,
-    /// Leiden, deterministic mode.
-    Leiden,
-    /// Leiden, fast mode.
-    LeidenFast,
+pub enum On {
+    /// The graph, undirected.
+    Undirected,
+    /// The same edges, directed, with the in-adjacency a build writes.
+    Directed,
+    /// The directed graph without its in-adjacency: a call that reads the in-lists or the
+    /// projection builds them (`transpose`, `merge`).
+    NoInLists,
+}
+
+/// A call of an operation of the registry: the `variant`-th call of its entry's
+/// [`Entry::variants`] (each choice, each flag both ways, a node parameter at node 0), on
+/// the graph file `on`.
+#[derive(Clone, Copy)]
+pub struct Called {
+    entry: &'static Entry,
+    variant: usize,
+    on: On,
+}
+
+impl PartialEq for Called {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.entry, other.entry)
+            && (self.variant, self.on) == (other.variant, other.on)
+    }
+}
+
+impl Eq for Called {}
+
+impl Debug for Called {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name())
+    }
+}
+
+impl Called {
+    /// Its call.
+    fn call(self) -> Call {
+        self.entry.variants(0).swap_remove(self.variant)
+    }
+
+    /// Its operation's name, with its entry's flag, the values it gives that are not its
+    /// defaults, and its graph: `communities deterministic=false on directed`.
+    fn name(self) -> String {
+        let mut name = self.entry.name.to_owned();
+        if let Some(flag) = self.entry.flag {
+            name.push_str(&format!(" {flag}"));
+        }
+        for (param, value) in changed(&self.call()) {
+            name.push_str(&format!(" {param}={value}"));
+        }
+        let on = match self.on {
+            On::Undirected => "undirected",
+            On::Directed => "directed",
+            On::NoInLists => "directed without in-lists",
+        };
+        format!("{name} on {on}")
+    }
+}
+
+/// The parameters of `call` whose values are not its entry's defaults, written out.
+fn changed(call: &Call) -> Vec<(&'static str, String)> {
+    let defaults = call.entry().variants(0);
+    let first = |p: &str| {
+        defaults
+            .iter()
+            .flat_map(|c| c.args().iter())
+            .find(|(q, _)| q.name == p)
+            .map(|(_, v)| v.clone())
+    };
+    call.args()
+        .iter()
+        .filter(|(p, v)| {
+            p.default
+                .map(Value::from)
+                .or_else(|| first(p.name))
+                .as_ref()
+                != Some(*v)
+        })
+        .map(|(p, v)| {
+            let text = match v {
+                Value::Bool(b) => b.to_string(),
+                Value::Choice(c) => (*c).to_owned(),
+                other => format!("{other:?}"),
+            };
+            (p.name, text)
+        })
+        .collect()
 }
 
 /// An operation under test.
@@ -425,8 +569,12 @@ pub enum Op {
     },
     /// The identifier dictionary of the edge list's keys.
     Dictionary,
-    /// A kernel over the graph file.
-    Kernel(Kernel, Regime),
+    /// A call of the registry on the graph file, planned and run as `everygraph run`
+    /// runs it, in a regime its entry supports.
+    Call(Called, Regime),
+    /// The shortest distances from node 0, by the kernel: SSSP has no entry yet
+    /// (`f2-07-expose-kernels`).
+    Sssp(Regime),
     /// `everygraph verify --deep`.
     Verify,
     /// `everygraph compact`: a copy of the graph file with its live sections.
@@ -468,37 +616,73 @@ pub fn known(op: Op) -> Option<&'static Known> {
         .or_else(|| KNOWN.iter().find(|k| ingest(k.op) && ingest(op)))
 }
 
-/// Every operation, each kernel in both regimes.
-pub const OPS: [Op; 21] = {
-    use Kernel::{Bfs, Degrees, Hops, KCore, Leiden, LeidenFast, PageRank, Sssp, Wcc};
-    use Regime::{Mapped, Streamed};
-    [
-        Op::Ingest {
-            threads: THREADS,
-            directed: false,
-        },
-        Op::Dictionary,
-        Op::Kernel(PageRank, Mapped),
-        Op::Kernel(Bfs, Mapped),
-        Op::Kernel(Hops, Mapped),
-        Op::Kernel(Sssp, Mapped),
-        Op::Kernel(Wcc, Mapped),
-        Op::Kernel(KCore, Mapped),
-        Op::Kernel(Degrees, Mapped),
-        Op::Kernel(Leiden, Mapped),
-        Op::Kernel(LeidenFast, Mapped),
-        Op::Kernel(PageRank, Streamed),
-        Op::Kernel(Bfs, Streamed),
-        Op::Kernel(Hops, Streamed),
-        Op::Kernel(Sssp, Streamed),
-        Op::Kernel(Wcc, Streamed),
-        Op::Kernel(KCore, Streamed),
-        Op::Kernel(Degrees, Streamed),
-        Op::Kernel(Leiden, Streamed),
-        Op::Verify,
-        Op::Compact,
-    ]
-};
+/// Every operation: the build, the dictionary, the calls of the registry, SSSP in both
+/// regimes, `verify` and `compact`.
+///
+/// Of each entry, mapped: each call of [`Entry::variants`] on the undirected graph, or on
+/// the directed one where the entry runs only there. Its call at its defaults also:
+/// streamed there, unless it reads in-lists, which a stream does not read
+/// (`run::FileAdjacency::inn`); mapped on the directed graph when it reads the
+/// projection or each node's degree in it (`merge`, `union_degrees`); and mapped on the
+/// directed graph without in-lists when it needs them or the projection (`transpose`,
+/// and `merge` after it). The regime that holds the lists in memory, which the command
+/// line never chooses for a graph file, does not run.
+///
+/// # Panics
+///
+/// When the suite cannot call an entry: a parameter without a default that is not a
+/// node, which it does not know what to give.
+#[must_use]
+pub fn ops() -> Vec<Op> {
+    let calls = everygraph_engine::operations()
+        .into_iter()
+        .flat_map(|entry| {
+            let variants = entry.variants(0);
+            assert!(
+                !variants.is_empty(),
+                "the no-OOM suite cannot call {}",
+                entry.name
+            );
+            let first = if variants[0].needs(false).is_ok() {
+                On::Undirected
+            } else {
+                On::Directed
+            };
+            let default = variants
+                .iter()
+                .position(|c| changed(c).is_empty())
+                .expect("a call at the defaults");
+            let directed = variants[default].needs(true).ok();
+            let reads = |rep| directed.is_some_and(|n| n.reads(rep));
+            let called = |variant, on| Called { entry, variant, on };
+            let mut calls: Vec<Op> = (0..variants.len())
+                .map(|v| Op::Call(called(v, first), Regime::Mapped))
+                .collect();
+            let streams = first == On::Undirected || !directed.is_some_and(|n| n.reads_in());
+            if streams {
+                calls.push(Op::Call(called(default, first), Regime::Streamed));
+            }
+            if first == On::Undirected
+                && (reads(Representation::Projection) || reads(Representation::Degrees))
+            {
+                calls.push(Op::Call(called(default, On::Directed), Regime::Mapped));
+            }
+            if directed.is_some_and(|n| n.requires_in()) {
+                calls.push(Op::Call(called(default, On::NoInLists), Regime::Mapped));
+            }
+            calls
+        });
+    let ingest = Op::Ingest {
+        threads: THREADS,
+        directed: false,
+    };
+    [ingest, Op::Dictionary]
+        .into_iter()
+        .chain(calls)
+        .chain([Regime::Mapped, Regime::Streamed].map(Op::Sssp))
+        .chain([Op::Verify, Op::Compact])
+        .collect()
+}
 
 impl Op {
     /// A name for reports and for the command line of a child process.
@@ -515,7 +699,8 @@ impl Op {
                 }
                 name
             }
-            Self::Kernel(k, r) => format!("{k:?}/{r:?}").to_lowercase(),
+            Self::Call(c, r) => format!("{}/{r:?}", c.name()).to_lowercase(),
+            Self::Sssp(r) => format!("sssp/{r:?}").to_lowercase(),
             other => format!("{other:?}").to_lowercase(),
         }
     }
@@ -523,7 +708,8 @@ impl Op {
     /// The operation of [`name`](Self::name).
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        OPS.into_iter()
+        ops()
+            .into_iter()
             .chain([WIDE_INGEST])
             .chain(DIRECTED_INGESTS)
             .find(|op| op.name() == name)
@@ -541,12 +727,11 @@ impl Op {
     /// The smallest budget the engine declares for the operation on `input` before it
     /// runs, below which it refuses before any work, in the ledger: the least of the
     /// build's plan (`everygraph_engine::planner::build`) for an ingest, and the planner's
-    /// (`everygraph_engine::planner`) for a kernel that `run` has, on the mapped graph
-    /// file of an undirected graph. `None` where nothing is declared yet.
+    /// for a call. `None` where nothing is declared yet.
     ///
     /// # Panics
     ///
-    /// If the edge list cannot be read.
+    /// If the edge list or the graph file cannot be read.
     #[must_use]
     pub fn declared_minimum(self, input: &Input) -> Option<u64> {
         match self {
@@ -561,7 +746,19 @@ impl Op {
                     FileBytes::NONE,
                 ))
             }
-            Self::Kernel(kernel, Regime::Mapped) => kernel.planned_minimum(input),
+            // A stream's plan holds a window as large as its budget allows: the least
+            // budget it runs in is found by a search.
+            Self::Call(c, Regime::Mapped) => {
+                let file = input.graph_of(self);
+                let memory = Memory::unlimited();
+                let g = Opened::open(file, &memory).expect("the graph file");
+                // The opening of the graph file: its index read whole and parsed.
+                let index = g.graph.container().get(OUT_INDEX)?.len;
+                let mut facts = g.facts.clone();
+                facts.opened = facts.held.max(index.saturating_mul(3));
+                let plan = plan(c, Regime::Mapped, &facts, u64::MAX >> 2).ok()?;
+                Some(plan.peak_bytes() - plan.reserve())
+            }
             _ => None,
         }
     }
@@ -598,35 +795,26 @@ impl Op {
                     Err(e) => Err(Failure::of(matches!(e, DictionaryError::Budget(_)), e)),
                 }
             }
-            Self::Kernel(kernel, Regime::Mapped) => {
-                let g = Graph::open(&input.graph, memory)
+            Self::Call(c, r) => run_call(c, r, input, memory),
+            Self::Sssp(r) => {
+                let g = Graph::open(&input.graph.map, memory)
                     .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
-                // Planned, as `run::execute` is: a budget below the plan's peak is
-                // refused before any work. The budget is what is left, what the open
-                // file holds, and the reserve, which the ledger leaves out.
-                let held = u64::try_from(g.index().heap_bytes()).unwrap_or(u64::MAX);
-                let budget = input.budget_for(memory.available().saturating_add(held), THREADS);
-                if let Some(r) = kernel
-                    .plan(&g, input, budget, 0)
-                    .and_then(|p| p.refusal().cloned())
-                {
-                    return Err(Failure::Budget(format!("{r:?}")));
-                }
                 let data = g.data().map_err(other)?;
-                let lists = Compressed::mapped(g.index(), &data).map_err(other)?;
-                kernel.run(&lists, input, memory)
-            }
-            Self::Kernel(kernel, Regime::Streamed) => {
-                // As `run::execute` streams: the index of the mapped file, the data part
-                // by positional reads of the file.
-                let g = Graph::open(&input.graph, memory)
-                    .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
-                let data = input.file.section(OUT_DATA).map_err(other)?;
-                let lists = Compressed::streamed(g.index(), &data, 0).map_err(other)?;
-                kernel.run(&lists, input, memory)
+                let lists = match r {
+                    Regime::Mapped => Compressed::mapped(g.index(), &data),
+                    Regime::Streamed => {
+                        let (part, _) = input.graph.part.stream(ReadMode::Buffered);
+                        Compressed::streamed(g.index(), part, 0)
+                    }
+                }
+                .map_err(other)?;
+                EdgeMap::with(&lists, memory, Settings::default(), |plan| {
+                    sssp(&plan, &input.costs, 0, &Sssp::default(), memory).map(drop)
+                })
+                .map_err(kernel)
             }
             Self::Verify => {
-                let report = verify(&input.graph, Depth::Deep, memory).map_err(other)?;
+                let report = verify(&input.graph.map, Depth::Deep, memory).map_err(other)?;
                 if !report.is_intact() {
                     Err(other(report.problems))
                 } else if report.unchecked.is_empty() {
@@ -640,7 +828,7 @@ impl Op {
                 }
             }
             Self::Compact => {
-                let from = Container::open(&input.graph).map_err(other)?;
+                let from = Container::open(&input.graph.map).map_err(other)?;
                 let out = scratch.join(GRAPH);
                 let sink = FileSink::create(&out).map_err(other)?;
                 let done = compact(&from, sink).map(drop).map_err(other);
@@ -651,123 +839,118 @@ impl Op {
     }
 }
 
-impl Kernel {
-    /// The operation of `run` this kernel is, as [`Kernel::run`] calls it.
-    fn operation(self) -> Option<Call> {
-        let (name, given) = match self {
-            Self::PageRank => ("pagerank", None),
-            Self::Bfs => ("bfs", Some(("source", Value::Node(0)))),
-            Self::Wcc => ("components", None),
-            Self::KCore => ("kcore", None),
-            Self::Degrees => ("degrees", None),
-            Self::Leiden => ("communities", None),
-            Self::LeidenFast => ("communities", Some(("deterministic", Value::Bool(false)))),
-            Self::Hops | Self::Sssp => return None,
+/// A graph file opened under a budget, as the command line opens it: its indexes and
+/// their statistics held in the budget, and what the planner reads of it.
+struct Opened<'a> {
+    graph: Graph<&'a MmapSource>,
+    facts: planner::GraphFacts,
+    _stats: (Stats, Option<Stats>),
+}
+
+impl<'a> Opened<'a> {
+    fn open(file: &'a GraphFile, memory: &Memory) -> Result<Self, OpenError> {
+        let graph = Graph::open(&file.map, memory)?;
+        let stats = graph.stats(memory)?;
+        let in_stats = graph.in_stats(memory)?;
+        let mut facts = planner::GraphFacts {
+            directed: graph.directed(),
+            in_size: stats.in_lists,
+            stored: Some(planner::Stored::of(&file.part)),
+            ..planner::GraphFacts::of(
+                graph.index(),
+                &stats.profile,
+                None,
+                file.map.len(),
+                graph.edges(),
+            )
         };
-        everygraph_engine::call(name, given).ok()
-    }
-
-    /// The planner's smallest ledger for this kernel on [`THREADS`] threads, with the
-    /// opening of the graph file: what [`Op::run`] does in the mapped regime. The
-    /// reserve is left out, as the tests' ledgers leave it out.
-    fn planned_minimum(self, input: &Input) -> Option<u64> {
-        let g = Graph::open(&input.graph, &Memory::unlimited()).ok()?;
-        let opened = g.container().get(OUT_INDEX)?.len.saturating_mul(3);
-        self.plan(&g, input, u64::MAX >> 2, opened)
-            .map(|p| p.peak_bytes() - p.reserve())
-    }
-
-    /// The plan of this kernel on the open graph `g` of `input` within `budget`, the file
-    /// having needed `opened` bytes to open; `None` where the planner has no such
-    /// operation, or for a directed graph, whose lists `run` reads otherwise.
-    fn plan(
-        self,
-        g: &Graph<&MmapSource>,
-        input: &Input,
-        budget: u64,
-        opened: u64,
-    ) -> Option<planner::Plan> {
-        let op = self.operation()?;
-        if g.directed() {
-            return None;
+        if let (Some(inn), Some(s)) = (graph.in_index(), &in_stats) {
+            facts = facts.with_in(inn, &s.profile);
         }
-        let stats = g.stats(&Memory::unlimited()).ok()?;
-        let mut facts = planner::GraphFacts::of(
-            g.index(),
-            &stats.profile,
-            None,
-            input.graph.len(),
-            g.edges(),
-        );
-        facts.opened = opened;
-        let machine = planner::Machine {
-            cores: THREADS,
-            hardware_threads: THREADS,
-            memory: None,
-            storage: None,
-            pages: everygraph_io::PAGES.rounding(),
-        };
-        let request = planner::Request {
-            memory: Some((budget, planner::Origin::Argument)),
-            force: planner::Force {
-                threads: Some(THREADS),
-                ..planner::Force::default()
-            },
-            ..planner::Request::default()
-        };
-        planner::plan(&op, &facts, &machine, &request).ok()
-    }
-
-    /// Runs the kernel on `lists`.
-    fn run<S: Source>(self, lists: &S, input: &Input, memory: &Memory) -> Result<(), Failure> {
-        let settings = Settings::default();
-        if let Self::Leiden | Self::LeidenFast = self {
-            let options = everygraph_community::Options {
-                mode: if self == Self::Leiden {
-                    Mode::Deterministic
-                } else {
-                    Mode::Fast
-                },
-                ..everygraph_community::Options::default()
-            };
-            return everygraph_community::leiden(lists, memory, settings, &options)
-                .map(drop)
-                .map_err(kernel);
-        }
-        EdgeMap::with(lists, memory, settings, |plan| match self {
-            Self::PageRank => {
-                let strength = pagerank::strength(&plan, None, false, memory)?;
-                let s = strength.as_slice().ok_or(Error::Invalid("one segment"))?;
-                let graph = pagerank::PullLists {
-                    lists: &plan,
-                    weights: None,
-                    directed: false,
-                };
-                pagerank::pagerank::<_, f64>(&graph, s, &PageRank::default(), memory).map(drop)
-            }
-            Self::Bfs => {
-                let p = Bfs {
-                    max_hops: None,
-                    parents: true,
-                };
-                bfs(&plan, Some(&plan), 0, &p, memory).map(drop)
-            }
-            Self::Hops => bfs(&plan, Some(&plan), 0, &Bfs::default(), memory).map(drop),
-            Self::Sssp => sssp(&plan, &input.costs, 0, &Sssp::default(), memory).map(drop),
-            Self::Wcc => {
-                let options = WccOptions {
-                    symmetric: true,
-                    sample: true,
-                };
-                let labels = components::wcc(&plan, memory, options)?;
-                let numbered = components::number(&labels, memory)?;
-                drop((labels, numbered));
-                Ok(())
-            }
-            Self::KCore => kcore::kcore(&plan, memory).map(drop),
-            Self::Degrees => degrees::degrees(&plan, memory, Loop::Twice).map(drop),
-            Self::Leiden | Self::LeidenFast => Err(Error::Invalid("Leiden runs without a plan")),
+        Ok(Self {
+            graph,
+            facts,
+            _stats: (stats, in_stats),
         })
-        .map_err(kernel)
+    }
+}
+
+/// The plan of `called` in `regime` on the graph of `facts` within `budget`, on
+/// [`THREADS`] threads, read by buffered reads when it streams.
+fn plan(
+    called: Called,
+    regime: Regime,
+    facts: &planner::GraphFacts,
+    budget: u64,
+) -> Result<planner::Plan, Failure> {
+    let call = called.call();
+    let machine = planner::Machine {
+        cores: THREADS,
+        hardware_threads: THREADS,
+        memory: None,
+        storage: None,
+        pages: everygraph_io::PAGES.rounding(),
+    };
+    let request = planner::Request {
+        memory: Some((budget, planner::Origin::Argument)),
+        force: planner::Force {
+            regime: Some(regime.planned()),
+            threads: Some(THREADS),
+            read_mode: (regime == Regime::Streamed).then_some(ReadMode::Buffered),
+            ..planner::Force::default()
+        },
+        ..planner::Request::default()
+    };
+    planner::plan(&call, facts, &machine, &request).map_err(other)
+}
+
+/// Runs `called` in `regime` on its graph file of `input` within `memory`, as `everygraph
+/// run` does: the graph opened in the budget, the call planned in the budget whose ledger
+/// `memory` is (refused before any work below the plan's peak), then carried out.
+fn run_call(called: Called, regime: Regime, input: &Input, memory: &Memory) -> Result<(), Failure> {
+    let op = Op::Call(called, regime);
+    let file = input.graph_of(op);
+    let g = Opened::open(file, memory)
+        .map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))?;
+    let graph = &g.graph;
+    // The ledger is what is left and what the open file holds.
+    let budget = input.budget_for(memory.available().saturating_add(g.facts.held), op);
+    let plan = plan(called, regime, &g.facts, budget)?;
+    if let Some(r) = plan.refusal() {
+        let budget = r.error != "Unsupported";
+        return Err(Failure::of(budget, r));
+    }
+    let data = graph.data().map_err(other)?;
+    let inn = match graph.in_index() {
+        Some(_) => Some(graph.in_data().map_err(other)?),
+        None => None,
+    };
+    let counted = plan.needs().reads(Representation::Events);
+    let events = if counted {
+        let open = |e: Result<_, OpenError>| {
+            e.map_err(|e| Failure::of(matches!(e, OpenError::Budget(_)), e))
+        };
+        [open(graph.events(memory))?, open(graph.in_events(memory))?]
+    } else {
+        [None, None]
+    };
+    let lists = FileAdjacency {
+        file: graph.container(),
+        index: graph.index(),
+        data: &data,
+        stream: Some(&file.part),
+        inn: graph
+            .in_index()
+            .zip(inn.as_ref())
+            .map(|(i, d)| (i, d as &(dyn ByteSource + Sync))),
+        events: [0, 1].map(|i| events[i].as_ref().map(|(e, _)| e)),
+        directed: graph.directed(),
+    };
+    let mut session = Session::new();
+    match run::execute(&plan, &lists, memory, &mut session, &|_| {}, None) {
+        Ok(_) => Ok(()),
+        Err(RunError::Kernel(e)) => Err(kernel(e)),
+        Err(RunError::Refused(r)) => Err(Failure::Budget(format!("{r:?}"))),
+        Err(e) => Err(other(e)),
     }
 }

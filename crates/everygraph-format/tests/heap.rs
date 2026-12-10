@@ -407,22 +407,29 @@ fn a_column_of_one_row_batches_is_read_within_its_reservations() {
 }
 
 /// A merge holds each union of two lists in its reservation, also where one side is
-/// empty: a hub of 7,000 entries merged with a graph without edges.
+/// empty: a hub of 7,000 entries merged with a graph without edges; and where a task's
+/// union grows, from a list of 5,000 entries to one of 10,000, it does not hold the old
+/// buffer beside the new one.
 #[test]
 fn a_merge_with_an_empty_side_holds_the_union_in_its_reservation() {
     counted(|| {
-        let lists = graph(4, 70_000, 2, 1);
-        let empty: Lists = vec![Vec::new(); lists.len()];
-        let ((a_index, a_data, _), (b_index, b_data, _)) = (encode(&lists), encode(&empty));
-        let (a_index, b_index) = (
-            AdjacencyIndex::parse(&a_index).unwrap(),
-            AdjacencyIndex::parse(&b_index).unwrap(),
-        );
-        let a = Adjacency::new(&a_index, &a_data).unwrap();
-        let b = Adjacency::new(&b_index, &b_data).unwrap();
-        for (x, y) in [(&a, &b), (&b, &a)] {
-            let (_, phases) = beyond_ledger(|memory| merge(x, y, memory).unwrap());
-            within("a merge with an empty side", &phases, UNRESERVED);
+        let hub = graph(4, 70_000, 2, 1);
+        let mut grows: Lists = vec![Vec::new(); 20_000];
+        grows[0] = (1..5_001).map(|t| (t, 1)).collect();
+        grows[1] = (2..10_002).map(|t| (t, 1)).collect();
+        for lists in [hub, grows] {
+            let empty: Lists = vec![Vec::new(); lists.len()];
+            let ((a_index, a_data, _), (b_index, b_data, _)) = (encode(&lists), encode(&empty));
+            let (a_index, b_index) = (
+                AdjacencyIndex::parse(&a_index).unwrap(),
+                AdjacencyIndex::parse(&b_index).unwrap(),
+            );
+            let a = Adjacency::new(&a_index, &a_data).unwrap();
+            let b = Adjacency::new(&b_index, &b_data).unwrap();
+            for (x, y) in [(&a, &b), (&b, &a)] {
+                let (_, phases) = beyond_ledger(|memory| merge(x, y, memory).unwrap());
+                within("a merge with an empty side", &phases, UNRESERVED);
+            }
         }
     });
 }

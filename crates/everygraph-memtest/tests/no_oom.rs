@@ -27,7 +27,7 @@ use everygraph_core::par;
 
 use everygraph_memtest::counting::Counting;
 use everygraph_memtest::graphs::{FAMILIES, Recipe, SPARSE_PATH};
-use everygraph_memtest::ops::{Input, Kernel, Known, OPS, Op, Regime, known};
+use everygraph_memtest::ops::{Input, Known, Op, Regime, known, ops};
 use everygraph_memtest::probe::{
     Boundary, Declared, Outcome, Run, alone, measure, refuse_each, top_slope, warm_up,
 };
@@ -145,7 +145,7 @@ fn bytes(points: &[(f64, f64)]) -> Vec<u64> {
 fn untracked_heap_does_not_grow_with_the_graph() {
     alone(|| {
         let dir = Dir::new("slope");
-        let failures = slopes(&OPS, &FAMILIES, &SIZES, &dir.0);
+        let failures = slopes(&ops(), &FAMILIES, &SIZES, &dir.0);
         assert!(failures.is_empty(), "{failures:#?}");
     });
 }
@@ -183,7 +183,7 @@ fn the_dictionary_holds_no_untracked_heap_while_it_chooses_the_kind() {
 fn the_slope_test_catches_the_lab_wcc_state() {
     alone(|| {
         let dir = Dir::new("canary");
-        let wcc = Op::Kernel(Kernel::Wcc, Regime::Mapped);
+        let wcc = Op::named("components on undirected/mapped").expect("components");
         let mut with = Vec::new();
         let mut without = Vec::new();
         for n in SIZES {
@@ -240,7 +240,7 @@ fn every_budget_completes_or_refuses_cleanly() {
         let dir = Dir::new("boundary");
         for recipe in [FAMILIES[0], FAMILIES[1]] {
             let input = Input::prepare(&recipe.at(1 << 12), &dir.0.join("input"));
-            for op in OPS.into_iter().filter(|op| op.budgeted()) {
+            for op in ops().into_iter().filter(|op| op.budgeted()) {
                 budgets_across_the_boundary(op, &input, &dir.0.join("scratch"), recipe.name);
             }
         }
@@ -317,7 +317,7 @@ fn a_refused_reservation_ends_in_a_typed_error_for_every_k() {
     alone(|| {
         let dir = Dir::new("kth");
         let input = Input::prepare(&FAMILIES[0].at(1 << 10), &dir.0.join("input"));
-        for op in OPS.into_iter().filter(|op| op.budgeted()) {
+        for op in ops().into_iter().filter(|op| op.budgeted()) {
             let runs = refuse_each(&dir.0.join("scratch"), |memory, scratch| {
                 op.run(&input, memory, scratch)
             });
@@ -347,7 +347,10 @@ fn a_search_finds_no_graph_where_untracked_heap_grows() {
 /// the bytes of ingest's first pass can land in a phase reserved just after it, on one
 /// run and not the next (seen once on macOS, PR #251); the slope test still covers them.
 fn search(sizes: &[u32], measure_start: bool, steps: usize, dir: &Path) {
-    let ops: Vec<Op> = OPS.into_iter().filter(|&op| known(op).is_none()).collect();
+    let ops: Vec<Op> = ops()
+        .into_iter()
+        .filter(|&op| known(op).is_none())
+        .collect();
     let worst = climb(&ops, &FAMILIES, measure_start, sizes, steps, 0x5eed, dir);
     let mut failures = Vec::new();
     for (op, w) in &worst {
@@ -382,7 +385,7 @@ fn sssp_holds_no_untracked_heap_that_grows_at_more_threads() {
         text: false,
         seed: 1,
     };
-    let op = Op::Kernel(Kernel::Sssp, Regime::Streamed);
+    let op = Op::Sssp(Regime::Streamed);
     alone(|| {
         let dir = Dir::new("sssp-threads");
         for threads in [8, 16] {
@@ -408,7 +411,7 @@ fn sssp_holds_no_untracked_heap_that_grows_at_more_threads() {
 fn untracked_heap_does_not_grow_at_nightly_sizes() {
     alone(|| {
         let dir = Dir::new("slope-nightly");
-        let failures = slopes(&OPS, &FAMILIES, &[1 << 14, 1 << 16, 1 << 18], &dir.0);
+        let failures = slopes(&ops(), &FAMILIES, &[1 << 14, 1 << 16, 1 << 18], &dir.0);
         assert!(failures.is_empty(), "{failures:#?}");
     });
 }
@@ -429,7 +432,8 @@ fn a_long_search_finds_no_graph_where_untracked_heap_grows() {
 fn leiden_fast_mode_holds_no_untracked_heap_that_grows() {
     alone(|| {
         let dir = Dir::new("leiden-fast");
-        let op = Op::Kernel(Kernel::LeidenFast, Regime::Mapped);
+        let op = Op::named("communities deterministic=false on undirected/mapped")
+            .expect("Leiden's fast mode");
         let points: Vec<_> = [1 << 16, 1 << 18]
             .into_iter()
             .map(|n| {
