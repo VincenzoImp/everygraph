@@ -20,10 +20,20 @@ of the child (`wait4`) on macOS and Linux, on macOS with its footprint
 of all its processes is the budget. Each cell also writes the peak it read of itself beside its ledger's
 peak (`cell.process`). At the end it prints `everygraph-bench matrix report`.
 
-On Linux the cells read a private copy of each graph file, made under --work before the
-graph's cells and deleted after them, and every cell that checks a memory bound starts
-cold (`matrix cell --cold`): the kernel charges the page cache's index of a file to the
-control group that reads it first (ADR 0030).
+On Linux a cell that checks a memory bound on the edges it reads starts cold (`matrix cell
+--cold`) on a private copy of its graph file, made under --work before the graph's cells
+and deleted after them: the kernel charges the page cache's index of a file to the
+control group that reads it first (ADR 0030). Those are the planner's choice at a
+threshold, the mapped and the streamed regime forced, every cell at a grid's smallest
+budget and every cell on the slow drive. The other cells read the graph's own file as the
+page cache holds it: a refusal reads no edges, the premise of the in-memory regime forced
+is data in memory, and the other thread counts and the default budget run above the
+thresholds.
+
+A cold cell of the planner's choice that ran under more than its peak plus its plan's
+reserve runs a second time at the same budget under a hard limit of that sum (role
+`tight`; ADR 0035, decision 6): what the system holds for the process beyond the reserve
+has no room there.
 
 The operation `build` is the build of the graph as a cell (ADR 0035): `everygraph ingest`
 of the registry's file under MemoryMax = its budget, its input dropped from the page cache
@@ -469,17 +479,17 @@ class Pool:
 @dataclasses.dataclass
 class Lane:
     """One graph on one machine shape: its sweeps and cells, one process at a time and in
-    order, on its own private copy of the graph file where the system can drop a file
-    from its page cache. Two cells of one file never run at once: one's eviction would
-    drop the other's pages, and a page that one read would be charged to its group, not
-    to the other's (ADR 0030)."""
+    order, the cold ones on its own private copy of the graph file where the system can
+    drop a file from its page cache. Two cold cells of one file never run at once: one's
+    eviction would drop the other's pages, and a page that one read would be charged to
+    its group, not to the other's (ADR 0030)."""
 
     shape: dict
     name: str
     source: Path
     dir: Path
     machine: dict
-    path: Path | None = None  # the file the processes read: the copy, or the source
+    path: Path | None = None  # the file the sweeps and the cold cells read: the copy, or the source
     whole: bool = False  # the lane holds the whole pool
 
 
@@ -721,13 +731,14 @@ class Runner:
                             "matrix": {**base, "budget": str(budget), **check},
                             "why": f"above the run's limit of {ceiling} bytes"})
                 continue
-            self.cell(lane, base, op, cap, budget, t["role"], 1, 1, check, cold=True)
+            self.cell(lane, base, op, cap, budget, t["role"], 1, 1, check,
+                      cold=cold_cell(shape, t["role"], expect == "runs"))
         top = max((b for b, t, e in cells if e == "runs" and t["role"] == "chosen" and b <= ceiling), default=None)
         for threads in others if top else []:
             check = {"threshold": f"the largest of threads {first}", "threshold_bytes": top, "expect": "runs"}
             self.cell(lane, self.base(subset, lane, op, threads), op, thread_cap(shape, threads),
-                      top, "chosen", 1, 1, check, cold=True)
-        return [(subset, base, op, cap, 1, True)] if subset.get("default") else []
+                      top, "chosen", 1, 1, check, cold=cold_cell(shape, "chosen", False))
+        return [(subset, base, op, cap, 1)] if subset.get("default") else []
 
     def grid(self, subset: dict, lane: Lane, op: str, threads: str) -> list[tuple]:
         """Every measured budget of the sweep, each plan in `rounds` rounds of alternating
@@ -743,19 +754,19 @@ class Runner:
         measured = budgets(s, subset["budgets"], ceiling)
         fixed = [b for b in map(size, subset.get("fixed", [])) if b <= ceiling and b not in measured]
         say(f"{shape['name']} {lane.name} {op} t={threads}: {len(measured)} measured budgets, {len(fixed)} fixed")
-        slow = bool(shape.get("read_rate"))
         for b in measured:
             roles = ["chosen"] + ([f"forced:{r}" for r in REGIMES] if subset.get("forced") and b >= s["smallest_bytes"]
                                   else [])
             # At the smallest budget every plan is tightest: those cells check the bound.
-            self.rounds(subset, lane, base, op, cap, b, roles, slow or b <= s["smallest_bytes"])
+            self.rounds(subset, lane, base, op, cap, b, roles, b == s["smallest_bytes"])
         for b in fixed:
-            self.rounds(subset, lane, base, op, cap, b, ["chosen"], slow)
-        return [(subset, base, op, cap, subset["repetitions"], slow)] if subset.get("default") else []
+            self.rounds(subset, lane, base, op, cap, b, ["chosen"], False)
+        return [(subset, base, op, cap, subset["repetitions"])] if subset.get("default") else []
 
     def cell_argv(self, lane: Lane, base: dict, op: str, cap: int | None, budget: int | None, regime: str | None,
-                  reps: int, cold: bool) -> list[str]:
-        argv = [str(BENCH), "matrix", "cell", str(lane.path), "--op", op, "--repetitions", str(reps)]
+                  reps: int, cold: bool, read: str | None = None) -> list[str]:
+        argv = [str(BENCH), "matrix", "cell", str(lane.path if cold else lane.source), "--op", op,
+                "--repetitions", str(reps)]
         argv += work_args(base)
         if budget is not None:
             argv += ["--memory", str(budget)]
@@ -763,6 +774,8 @@ class Runner:
             argv += ["--threads", str(cap)]
         if regime:
             argv += ["--regime", regime]
+        if read:
+            argv += ["--read", read]
         if lane.shape.get("read_rate"):
             argv += ["--read-rate", str(lane.shape["read_rate"])]
         if cold:
@@ -771,19 +784,35 @@ class Runner:
 
     def cell(self, lane, base, op, cap, budget, role, round_, reps, check=None, cold=False) -> dict | None:
         """Runs one cell in a process of its own under its budget, writes its row and
-        returns its record. A cold cell starts each run with its file out of the page
-        cache, where the system can drop it."""
+        returns its record. A cold cell reads the lane's private copy and starts each run
+        with it out of the page cache, where the system can drop it; a warm one reads the
+        graph's own file. A cold cell of the planner's choice whose limit left room above
+        its tight limit (`tight_limit`) runs once more under that, with the plan of its
+        first run: planned as under that run's limit, its regime, threads and read mode
+        forced, since at a change of regime a second process can choose the other plan."""
         regime = role.split(":", 1)[1] if ":" in role else None
         cold = cold and self.cold
-        p = self.execute(lane, self.cell_argv(lane, base, op, cap, budget, regime, reps, cold), budget, timed=True)
+        argv = self.cell_argv(lane, base, op, cap, budget, regime, reps, cold)
+        matrix = {**base, "budget": str(budget), "budget_bound": True, "cold": cold,
+                  "slack_bytes": self.args.slack if self.scoped else None, **(check or {})}
+        p = self.execute(lane, argv, budget + self.args.slack, timed=True)
         cell = p.pop("output")
-        self.write({"kind": "cell", "role": role, "round": round_, "machine": lane.machine,
-                    "matrix": {**base, "budget": str(budget), "budget_bound": True, "cold": cold,
-                               "slack_bytes": self.args.slack if self.scoped else None, **(check or {})},
+        tight = tight_limit(cell, p) if cold and role == "chosen" and round_ == 1 else None
+        if tight is not None:
+            matrix["tight_limit_bytes"] = tight
+        self.write({"kind": "cell", "role": role, "round": round_, "machine": lane.machine, "matrix": matrix,
                     "cell": cell, "process": p})
+        if tight is not None and tight < p["limit_bytes"]:
+            read = cell.get("read_mode") if cell["regime"] == "streamed" else None
+            argv = self.cell_argv(lane, base, op, cell["threads"], budget, cell["regime"], reps, cold, read)
+            t = self.execute(lane, argv + ["--plan-limit", str(p["limit_bytes"])], tight, timed=True)
+            first = ("expect", "threshold_regime", "threshold_threads")
+            self.write({"kind": "cell", "role": "tight", "round": 1, "machine": lane.machine,
+                        "matrix": {k: v for k, v in matrix.items() if k not in first},
+                        "cell": t.pop("output"), "process": t})
         return cell
 
-    def rounds(self, subset, lane, base, op, cap, budget, roles, cold) -> None:
+    def rounds(self, subset, lane, base, op, cap, budget, roles, tightest) -> None:
         order = list(roles)
         for r in range(1, subset["rounds"] + 1):
             if r % 2:
@@ -791,13 +820,14 @@ class Runner:
             else:
                 order.reverse()
             for role in order:
-                cell = self.cell(lane, base, op, cap, budget, role, r, subset["repetitions"], cold=cold)
+                cell = self.cell(lane, base, op, cap, budget, role, r, subset["repetitions"],
+                                 cold=cold_cell(lane.shape, role, tightest))
                 if role == "chosen" and (cell or {}).get("status") == "refused":
                     return  # a refusal is the same in every round
 
-    def default_cell(self, lane, subset, base, op, cap, reps, cold) -> None:
+    def default_cell(self, lane, subset, base, op, cap, reps) -> None:
         held = int(subset["default"] * self.limit)
-        cold = cold and self.cold
+        cold = cold_cell(lane.shape, "default", False) and self.cold
         argv = self.cell_argv(lane, base, op, cap, None, None, reps, cold)
         holder = [sys.executable, "-I", str(Path(__file__).resolve()), "hold", str(held), "--", *argv]
         p = self.execute(lane, holder, self.limit, timed=True)
@@ -875,7 +905,7 @@ class Runner:
                 "--memory", str(budget), "--json", "--progress", "plain", *self.recipe(lane.name).get("ingest", [])]
         argv += ["--threads", str(cap)] if cap else []
         cache = evict(source) if self.cold else None
-        p = self.execute(lane, argv, budget, timed=True)
+        p = self.execute(lane, argv, budget + self.args.slack, timed=True)
         shutil.rmtree(scratch, ignore_errors=True)
         out = p.pop("output") or {}
         status = "ok" if "made" in out else "refused" if out.get("error") == "InsufficientBudget" else (
@@ -884,10 +914,7 @@ class Runner:
         threads = (run or out.get("cause") or {}).get("threads")
         cell = {"op": "build", "status": status, "budget_bytes": budget, "threads": threads,
                 "ledger_peak_bytes": run.get("peak_memory_bytes"), "cache": cache,
-                # What the build ran on, and the kernel's figures at its start: its run facts.
-                "system": run.get("system"), "kernel": {"start": run.get("kernel_start"), "end": None},
-                # A build's reserve counts none of its files (ADR 0035; #851 changes that).
-                "reserve": build_reserve(budget, threads) if threads else None}
+                "system": run.get("system")}
         if status == "refused":
             cell["refusal"] = {"error": out["error"], "needs_bytes": out.get("needs_bytes"),
                                "smallest_budget_bytes": out.get("smallest_budget_bytes")}
@@ -900,7 +927,8 @@ class Runner:
         return status, out.get("needs_bytes")
 
     def named_cell(self, subset: dict, lane: Lane) -> None:
-        """The one cell that --cell names, cold where the system can drop a file."""
+        """The one cell that --cell names, cold where the system can drop a file and the
+        cell reads edges; a tight-limit run by the name of its first run."""
         n = self.named
         base = self.base(subset, lane, n["op"], n["threads"])
         cap = thread_cap(lane.shape, n["threads"])
@@ -910,7 +938,8 @@ class Runner:
                 raise SystemExit(f"{lane.name}: {self.unbuilt(lane.name) or 'no registry file'}")
             self.build_cell(lane, base, source, n["budget"], cap)
         else:
-            self.cell(lane, base, n["op"], cap, n["budget"], n["role"], 1, 1, cold=True)
+            self.cell(lane, base, n["op"], cap, n["budget"], n["role"], 1, 1,
+                      cold=cold_cell(lane.shape, n["role"], True))
 
     def execute(self, lane: Lane, argv: list[str], limit: int, timed: bool = False, pooled: bool = True) -> dict:
         """Runs `argv` under `limit`, once the pool has room for it (`pooled`). A cell
@@ -921,7 +950,6 @@ class Runner:
         timeout = self.args.timeout
         if timed:
             timeout = max(timeout, self.args.timeout_per_gib * lane.source.stat().st_size / (1 << 30))
-        limit += self.args.slack
         # What the process's scope may hold: its limit, and `measure` beside it.
         pooled = pooled and not lane.whole
         with self.pool.hold(limit + HELPER_RESERVE) if pooled else contextlib.nullcontext():
@@ -936,16 +964,31 @@ class Runner:
         return p
 
 
-def build_reserve(budget: int, threads: int) -> dict:
-    """The reserve that `budget` leaves on `threads` threads, and its terms."""
-    argv = [str(BENCH), "matrix", "reserve", "--budget", str(budget), "--threads", str(threads)]
-    return json.loads(subprocess.run(argv, check=True, capture_output=True, text=True).stdout)
+def cold_cell(shape: dict, role: str, tightest: bool) -> bool:
+    """Whether a cell starts cold, on a private copy of its file: on the slow drive, every
+    cell; elsewhere a cell that runs where its plan is tightest (`tightest`: at a
+    threshold, at a grid's smallest budget) and reads its edges from the file, which the
+    in-memory regime forced does not: its premise is data in memory."""
+    return bool(shape.get("read_rate")) or (tightest and role != "forced:in_memory")
+
+
+def tight_limit(cell: dict | None, p: dict) -> int | None:
+    """The tight limit of a cell that ran: its peak plus the reserve of its plan (ADR
+    0035, decision 6). The peak is the larger of the anonymous peak that its parent
+    sampled and its ledger's own, since a short run ends between two samples. None where
+    the run did not complete or was not measured under a hard limit."""
+    cell = cell or {}
+    reserve = (cell.get("reserve") or {}).get("bytes")
+    if cell.get("status") != "ok" or p.get("oom_kills") or reserve is None or p.get("anon_peak_bytes") is None:
+        return None
+    return max(p["anon_peak_bytes"], cell.get("ledger_peak_bytes") or 0) + reserve
 
 
 def named(name: str) -> dict:
     """A cell as the report names it, `[MACHINE] SHAPE GRAPH OP t=THREADS READ BUDGET [ROLE]`
     (`matrix report`, its cells table and its broken guarantees): the machine's id, which
-    the report puts first, may be left out."""
+    the report puts first, may be left out. The role `tight` names the cell of the
+    planner's choice, whose second run it is."""
     words = name.split()
     at = next((i for i, w in enumerate(words) if w.startswith("t=")), None)
     if at is None or at < 3 or len(words) < at + 3:
@@ -954,8 +997,9 @@ def named(name: str) -> dict:
     budget, role = words[at + 2], (words[at + 3:] or ["chosen"])[0]
     if not budget.isdigit():
         raise SystemExit(f"--cell {name!r}: a budget in bytes, not {budget!r}")
+    role = role.rstrip(":")
     return {"shape": shape, "graph": graph, "op": op, "threads": words[at][2:], "budget": int(budget),
-            "role": role.rstrip(":")}
+            "role": "chosen" if role == "tight" else role}
 
 
 def iterations(subset: dict) -> int:

@@ -36,8 +36,8 @@ use everygraph_bench::harness::spec::{
 use everygraph_bench::harness::template::Scope;
 use everygraph_bench::harness::units::human_size;
 use everygraph_bench::harness::{cache, lock, report, row, selftest, units};
+use everygraph_bench::matrix::cell;
 use everygraph_bench::matrix::report as matrix_report;
-use everygraph_bench::matrix::{cell, system};
 
 /// The allocator of the command line and of the Python module, so that what is measured
 /// here is what they run.
@@ -158,20 +158,6 @@ enum MatrixCmd {
         #[arg(long, value_name = "SLACK")]
         limited: Option<u64>,
     },
-    /// The reserve that a budget leaves beside its ledger, and its terms for the page
-    /// tables and the page cache's index (P-21): what a build's cell is checked against.
-    /// Print one JSON line.
-    Reserve {
-        /// The budget in bytes.
-        #[arg(long, value_name = "BYTES")]
-        budget: u64,
-        /// The threads.
-        #[arg(long, value_name = "N")]
-        threads: usize,
-        /// The bytes of files mapped (a build counts none of its files: ADR 0035).
-        #[arg(long, value_name = "BYTES", default_value_t = 0)]
-        mapped: u64,
-    },
     /// Drop a file from the page cache (Linux) and say how much of it the system still
     /// caches, as a cold cell starts; print one JSON line.
     Evict {
@@ -224,6 +210,11 @@ struct CellArgs {
     /// `posix_fadvise(DONTNEED)`, which a page that another process maps survives.
     #[arg(long)]
     cold: bool,
+    /// Plan as a process whose memory limit is this many bytes, whatever limit it runs
+    /// under: a tight-limit run of tools/matrix.py keeps the plan of the cell's first
+    /// run, under less than its budget.
+    #[arg(long, value_name = "BYTES")]
+    plan_limit: Option<u64>,
     /// Runs in the process, each timed and hashed.
     #[arg(long, value_name = "N", default_value_t = 1)]
     repetitions: u32,
@@ -1078,6 +1069,7 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
                 read: a.read,
                 read_rate: a.read_rate,
                 cold: a.cold,
+                plan_limit: a.plan_limit,
                 repetitions: a.repetitions,
             })?;
             out!("{record}");
@@ -1089,11 +1081,6 @@ fn matrix(cmd: MatrixCmd) -> Result<ExitCode, String> {
             threads,
             limited,
         } => out!("{}", cell::sweep(&graph, op, iterations, threads, limited)?),
-        MatrixCmd::Reserve {
-            budget,
-            threads,
-            mapped,
-        } => out!("{}", system::budget_terms(budget, threads, mapped)),
         MatrixCmd::Evict { file } => out!("{}", cell::evicted(&file)),
         MatrixCmd::Report {
             files,

@@ -12,8 +12,9 @@
 //!   estimate never needing more than its parent's; the process's peak, as the operating system
 //!   counts it, not above the budget (the part the budget covers: anonymous on Linux, the
 //!   footprint on macOS); a cold cell's runs each started with at most 1% of the file in
-//!   the page cache; on Linux, the kernel's memory of the cell's control group within the
-//!   reserve, each figure within its term.
+//!   the page cache; on Linux, a cold cell of the planner's choice runs again under a
+//!   hard limit of its peak plus its plan's reserve, the tight-limit run (ADR 0035,
+//!   decision 6). The kernel's figures of a cell are run facts: none is checked.
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
 //! - **Systems**: the row of the table of `docs/ux-contract.md` P-21 that each machine's
@@ -318,63 +319,12 @@ fn not_cold(cache: &Value) -> Option<String> {
     None
 }
 
-/// What the kernel may hold for a run beyond the page tables' term, which the fixed part
-/// of the reserve holds (`docs/ux-contract.md` P-21): the tables of the code and data
-/// that the run touches first and the top tables of its maps (about 23 KiB on one
-/// thread; exploratory, a cell of `PageRank` on soc-epinions1 on this host, in the pull
-/// request of #832).
-const TABLES_SLACK: u64 = 64 << 10;
-/// The page tables of a thread's stack and heap, which its part of the reserve holds:
-/// about 9 KiB a thread in the same cell on 8 threads.
-const THREAD_TABLES: u64 = 16 << 10;
-/// What the kernel may hold for a run beyond the index's term in its reclaimable slab,
-/// which the fixed part of the reserve holds: the inodes and directory entries of the
-/// files it opens, its own under `/proc` among them (about 7 KiB in the same cell).
-const SLAB_SLACK: u64 = 32 << 10;
-
-/// The kernel's memory of the cell of row `r` beside the part of its plan's reserve that
-/// holds it (ADR 0035, decision 6): `(guarantee, held, allowed)` for its page tables,
-/// its reclaimable slab (the page cache's index among it) and its kernel memory whole.
-/// None where the budget does not bound the cell (a default cell), where no
-/// `memory.stat` was read (not Linux under a scope), or where its plan named no reserve.
-///
-/// A figure is the larger of its parent's samples and the cell's own reading at the end
-/// of its run. The page tables and the slab are what the run added to the reading at its
-/// start (a build's, from its command line's run facts), each against its term and the
-/// slack the fixed part of the reserve holds; the kernel's memory whole is against the
-/// whole reserve.
-fn kernel_terms(r: &Value) -> Option<[(&'static str, u64, u64); 3]> {
-    let (process, reserve, kernel) = (&r["process"], &r["cell"]["reserve"], &r["cell"]["kernel"]);
-    if r["matrix"]["budget_bound"] != true {
-        return None;
-    }
-    let peak = process["kernel_peak_bytes"].as_u64()?;
-    let seen = |sampled: &str, key: &str| {
-        let seen = process[sampled].as_u64().unwrap_or(0);
-        seen.max(kernel["end"][key].as_u64().unwrap_or(0))
-    };
-    let added = |sampled: &str, key: &str| {
-        seen(sampled, key).saturating_sub(kernel["start"][key].as_u64().unwrap_or(0))
-    };
-    let threads = r["cell"]["threads"].as_u64().unwrap_or(1);
-    Some([
-        (
-            "the page tables within their term",
-            added("pagetables_peak_bytes", "pagetables"),
-            reserve["page_tables_bytes"].as_u64()? + TABLES_SLACK + threads * THREAD_TABLES,
-        ),
-        (
-            "the page cache's index within its term",
-            added("slab_reclaimable_peak_bytes", "slab_reclaimable"),
-            reserve["index_bytes"].as_u64()? + SLAB_SLACK,
-        ),
-        (
-            "the kernel's memory within the reserve",
-            peak.max(kernel["end"]["kernel"].as_u64().unwrap_or(0)),
-            reserve["bytes"].as_u64()?,
-        ),
-    ])
-}
+/// The guarantee of the tight limit of a cold cell of the planner's choice: its peak plus
+/// its plan's reserve (`matrix.tight_limit_bytes`, from `tools/matrix.py`). The cell runs
+/// under a hard limit of no more than that: in its first run where its budget left no
+/// more, else in a second run at the same budget (role `tight`). What the system holds
+/// for the process beyond the reserve has no room there, so the kernel kills the run.
+const TIGHT: &str = "runs under its peak plus its reserve";
 
 /// The broken guarantees of `rows`, sorted, each with its issue when `known` covers it.
 #[must_use]
@@ -396,22 +346,43 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
     let mut hashes: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for r in &cells {
         let key = cell_key(r);
-        check("no OOM");
-        if !timed_out(r) {
+        let limit = r["process"]["limit_bytes"].as_u64();
+        let tight = r["role"] == "tight";
+        check(if tight { TIGHT } else { "no OOM" });
+        // A first run that completed under no more than its tight limit checked it.
+        let within = r["matrix"]["tight_limit_bytes"].as_u64().zip(limit);
+        if !tight && within.is_some_and(|(tight, limit)| limit <= tight) {
+            check(TIGHT);
+        }
+        if !timed_out(r) && !tight {
             check("runs or refuses");
         }
         if killed(r) {
             broken.insert(broken_on(
                 known,
-                "no OOM",
+                if tight { TIGHT } else { "no OOM" },
                 r,
                 format!(
-                    "{key} {}: killed for memory",
-                    r["role"].as_str().unwrap_or("")
+                    "{key} {}: killed for memory under a limit of {}",
+                    r["role"].as_str().unwrap_or(""),
+                    opt_size(&r["process"]["limit_bytes"])
                 ),
             ));
         } else if timed_out(r) {
             // Its own outcome, counted below.
+        } else if tight {
+            if status(r) != "ok" {
+                broken.insert(broken_on(
+                    known,
+                    TIGHT,
+                    r,
+                    format!(
+                        "{key} tight: {} under a limit of {}",
+                        status(r),
+                        opt_size(&r["process"]["limit_bytes"])
+                    ),
+                ));
+            }
         } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0)
             // A refusal of the command line (a build) exits with a status of its own.
             && status(r) != "refused"
@@ -541,22 +512,6 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
                     "a cold cell starts cold",
                     r,
                     format!("{key} {}: {why}", r["role"].as_str().unwrap_or("")),
-                ));
-            }
-        }
-        for (guarantee, held, allowed) in kernel_terms(r).into_iter().flatten() {
-            check(guarantee);
-            if held > allowed {
-                broken.insert(broken_on(
-                    known,
-                    guarantee,
-                    r,
-                    format!(
-                        "{key} {}: {} held, {} allowed",
-                        r["role"].as_str().unwrap_or(""),
-                        human_size(held),
-                        human_size(allowed)
-                    ),
                 ));
             }
         }
@@ -906,8 +861,8 @@ fn cells_checked(rows: &[Value]) -> usize {
     rows.iter().filter(|r| r["kind"] == "cell").count()
 }
 
-/// The kernel's peaks of a cell's scope and the reserve of its plan, as the report's
-/// cells table shows them.
+/// The kernel's peaks of a cell's scope and the reserve of its plan with its terms, as
+/// the report's cells table shows them: run facts, which no guarantee reads.
 fn kernel(r: &Value) -> String {
     let (process, reserve) = (&r["process"], &r["cell"]["reserve"]);
     let three = |a: &Value, b: &Value, c: &Value| {
@@ -1024,7 +979,7 @@ pub fn text(rows: &[Value], references: &[Row], matrix: &Matrix) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\nThe kernel's column is the peaks of `kernel`, `pagetables` and `slab_reclaimable` in the cell's `memory.stat` (Linux), each sampled on its own; the reserve's is the reserve of the cell's plan and its terms for the page tables and the page cache's index (ux-contract P-21).\n\n| cell | role | threshold | status | regime | threads | budget | estimate | ledger peak | error | process peak | kernel (page tables, reclaimable slab) | reserve (page tables, index) | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|"
+        "\n## Cells\n\nThe estimate's error is (ledger peak − estimate) / ledger peak (ux-contract P-9).\n\nThe limit is the hard limit of the cell's process: its budget, or in a tight-limit run (role `tight`) the peak of the cell's first run plus its plan's reserve. The kernel's column is the peaks of `kernel`, `pagetables` and `slab_reclaimable` in the cell's `memory.stat` (Linux), each sampled on its own; the reserve's is the reserve of the cell's plan and its terms for the page tables and the page cache's index (ux-contract P-21). Both are run facts: no figure is checked against a term (ADR 0035, decision 6).\n\n| cell | role | threshold | status | regime | threads | budget | limit | estimate | ledger peak | error | process peak | kernel (page tables, reclaimable slab) | reserve (page tables, index) | read |\n|---|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|"
     );
     let mut cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
     cells.sort_by_key(|r| {
@@ -1047,7 +1002,7 @@ pub fn text(rows: &[Value], references: &[Row], matrix: &Matrix) -> String {
         let (peak_kind, peak) = process_peak(r);
         let _ = writeln!(
             out,
-            "| {} | {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} {} | {} | {} |",
+            "| {} | {} | {} | {state} | {} | {} | {} | {} | {} | {} | {} | {} {} | {} | {} |",
             cell_key(r),
             r["role"].as_str().unwrap_or(""),
             match (
@@ -1061,6 +1016,7 @@ pub fn text(rows: &[Value], references: &[Row], matrix: &Matrix) -> String {
             c["regime"].as_str().unwrap_or("-"),
             c["threads"],
             opt_size(&c["budget_bytes"]),
+            opt_size(&r["process"]["limit_bytes"]),
             opt_size(&c["estimated_peak_bytes"]),
             opt_size(&c["ledger_peak_bytes"]),
             estimate_error(c),
@@ -1226,7 +1182,7 @@ pub fn text(rows: &[Value], references: &[Row], matrix: &Matrix) -> String {
     }
     let _ = writeln!(
         out,
-        "\n## Cold start\n\nThe kernel charges the page cache of a file, and the index it keeps of it, to the control group that reads the file first, and keeps the index there. So a cell that checks a memory bound reads a private copy of its graph file that no other process maps, and starts each run with it out of the page cache: the cell closes its map, drops the file with `posix_fadvise(DONTNEED)`, checks with `cachestat` or `mincore` what is left, and opens it again (ADR 0030). A grid subset's cells above the smallest budget stay warm, for timing. The last column is the most of the file still cached after eviction, over every round; a cell killed for memory or stopped at its timeout prints no record.\n\n| cell | role | status | cached after eviction |\n|---|---|---|---|"
+        "\n## Cold start\n\nThe kernel charges the page cache of a file, and the index it keeps of it, to the control group that reads the file first, and keeps the index there. So a cell that checks a memory bound on the edges it reads (the planner's choice at a threshold and its tight-limit run, the mapped and the streamed regime forced, every cell at a grid's smallest budget and on the slow drive) reads a private copy of its graph file that no other process maps, and starts each run with it out of the page cache: the cell closes its map, drops the file with `posix_fadvise(DONTNEED)`, checks with `cachestat` or `mincore` what is left, and opens it again (ADR 0030). The other cells (a refusal, the in-memory regime forced, the other thread counts at the largest threshold, a default budget, a grid's cells above the smallest budget) read the graph's own file as the page cache holds it. The last column is the most of the file still cached after eviction, over every round; a cell killed for memory or stopped at its timeout prints no record.\n\n| cell | role | status | cached after eviction |\n|---|---|---|---|"
     );
     let mut cold: BTreeMap<(String, &str), Vec<&Value>> = BTreeMap::new();
     for r in rows

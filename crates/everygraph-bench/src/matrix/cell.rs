@@ -34,7 +34,7 @@ use everygraph_kernels::result::regime_name;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::system;
+use super::reserve;
 use super::throttle::{Throttled, Traffic};
 use crate::harness::cache;
 
@@ -151,6 +151,10 @@ pub struct Cell {
     pub read_rate: Option<u64>,
     /// Every run starts with the graph file out of the page cache ([`run()`]).
     pub cold: bool,
+    /// The memory limit that the cell plans under, whatever limit its process runs
+    /// under: a tight-limit run keeps the plan of the cell's first run, whose limit was
+    /// its budget, under a limit below it. `None`: the limit of the process.
+    pub plan_limit: Option<u64>,
     /// Runs in the process, each timed and hashed.
     pub repetitions: u32,
 }
@@ -348,6 +352,9 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
         left.push(dropped(&cell.graph));
     }
     let mut g = open(&cell.graph, &opened_under)?;
+    if let Some(limit) = cell.plan_limit {
+        g.machine = limited(g.machine, limit, own(&g.machine));
+    }
     let op = cell.op.operation(cell.iterations);
     let mut record = json!({
         "graph": cell.graph.display().to_string(),
@@ -363,6 +370,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
             "read": cell.read.map(|r| format!("{r:?}").to_lowercase()),
             "read_rate": cell.read_rate,
             "cold": cell.cold,
+            "plan_limit": cell.plan_limit,
         },
         "machine": {
             "available_bytes": g.machine.memory.map(|m| m.available()),
@@ -388,7 +396,7 @@ pub fn run(cell: &Cell) -> Result<Value, String> {
     record["regime"] = json!(regime_name(plan.regime()));
     record["threads"] = json!(plan.threads());
     record["estimated_peak_bytes"] = json!(plan.peak_bytes());
-    record["reserve"] = system::terms(plan.threads().get(), plan.files(), plan.reserve());
+    record["reserve"] = reserve::terms(plan.threads().get(), plan.files(), plan.reserve());
     record["bounded"] = json!(plan.bounded());
     if let Some(r) = plan.refusal() {
         record["status"] = json!(if r.error == "Unsupported" {
@@ -530,6 +538,30 @@ impl Point {
     }
 }
 
+/// What the process holds of its own memory limit, as the probe counts it (the anonymous
+/// and kernel memory of its control group); 0 with no limit.
+fn own(machine: &Machine) -> u64 {
+    machine
+        .memory
+        .and_then(|m| Some(m.limit?.saturating_sub(m.limit_available?)))
+        .unwrap_or(0)
+}
+
+/// `machine` as a process sees it whose memory limit is `limit` bytes, of which it holds
+/// `own`. The limit moves the planner's regime: the page cache beside the run is what
+/// the limit leaves (M of ADR 0031).
+fn limited(mut machine: Machine, limit: u64, own: u64) -> Machine {
+    if let Some(m) = machine.memory {
+        machine.memory = Some(SystemMemory::new(
+            m.machine_total,
+            m.machine_available,
+            Some(limit),
+            Some(limit.saturating_sub(own)),
+        ));
+    }
+    machine
+}
+
 /// How a sweep plans: an operation on a graph, on at most `threads` threads, on the
 /// machine as a cell's process sees it.
 struct Planner<'a> {
@@ -538,28 +570,22 @@ struct Planner<'a> {
     threads: Option<NonZeroUsize>,
     /// `(slack, own)`: plan each budget as a process whose memory limit is the budget
     /// plus `slack`, rounded up to a page, of which it holds `own` already, as
-    /// `tools/matrix.py` runs a cell under `MemoryMax`. The limit moves the planner's
-    /// regime: the page cache beside the run is what the limit leaves (M of ADR 0031).
+    /// `tools/matrix.py` runs a cell under `MemoryMax`.
     limited: Option<(u64, u64)>,
 }
 
 impl Planner<'_> {
     fn machine(&self, budget: u64) -> Machine {
-        let mut machine = self.g.machine;
-        if let (Some((slack, own)), Some(m)) = (self.limited, machine.memory) {
-            let page = machine.pages.page.max(1);
-            let limit = budget
-                .saturating_add(slack)
-                .div_ceil(page)
-                .saturating_mul(page);
-            machine.memory = Some(SystemMemory::new(
-                m.machine_total,
-                m.machine_available,
-                Some(limit),
-                Some(limit.saturating_sub(own)),
-            ));
-        }
-        machine
+        let machine = self.g.machine;
+        let Some((slack, own)) = self.limited else {
+            return machine;
+        };
+        let page = machine.pages.page.max(1);
+        let limit = budget
+            .saturating_add(slack)
+            .div_ceil(page)
+            .saturating_mul(page);
+        limited(machine, limit, own)
     }
 
     fn plan(&self, facts: &GraphFacts, budget: u64, regime: Option<Forced>) -> Option<Plan> {
@@ -698,14 +724,8 @@ pub fn sweep(
     let iterated = op.iterates().then_some(iterations);
     let op = op.operation(iterations);
     let ceiling = g.machine.memory.map_or(u64::MAX, |m| m.total());
-    // What this process holds of its own limit, as the probe counts it (the anonymous
-    // and kernel memory of its control group): about what a cell holds when it plans,
-    // having opened the same graph alike.
-    let own = g
-        .machine
-        .memory
-        .and_then(|m| Some(m.limit?.saturating_sub(m.limit_available?)))
-        .unwrap_or(0);
+    // About what a cell holds when it plans, having opened the same graph alike.
+    let own = own(&g.machine);
     let p = Planner {
         op: &op,
         g: &g,
