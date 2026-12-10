@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! The Parquet reader.
+
+use crate::counting::peak_of;
+use crate::support::dictionary::splitmix;
+use crate::zstd::{huffman_overrun, matches, zero_runs, zstd_frame};
+use crate::{alone, counting, ledger, scope, support};
+
+/// Parquet files whose headers declare sizes far above their length (issue #33): the
+/// reader refuses them before it allocates anything of the declared size.
+#[test]
+fn parquet_sizes_a_file_declares_are_not_allocated() {
+    let _alone = alone();
+    use everygraph_core::{Memory, MemorySource};
+    use everygraph_ingest::parquet::{ParquetError, ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::ColumnSelector;
+    use support::parquet::Crafted;
+
+    if cfg!(miri) {
+        return;
+    }
+    scope(|| {
+        let file = Crafted::of(&(0..100).collect::<Vec<i64>>());
+        let mut hostile = vec![
+            Crafted {
+                dictionary: Some((vec![0; 16], i32::MAX)),
+                ..file.clone()
+            },
+            Crafted {
+                declared_groups: Some(1 << 40),
+                ..file.clone()
+            },
+        ];
+        for codec in [0, 1, 2, 6] {
+            hostile.push(Crafted {
+                codec,
+                declared_uncompressed: i32::MAX,
+                ..file.clone()
+            });
+        }
+        let options = ParquetOptions {
+            source: Some(ColumnSelector::Index(0)),
+            target: Some(ColumnSelector::Index(0)),
+            ..ParquetOptions::default()
+        };
+        for crafted in hostile {
+            let bytes = crafted.bytes();
+            let mut result = None;
+            let ((), peak) = peak_of(|| {
+                let opened =
+                    ParquetReader::open(MemorySource::new(bytes), &options, &Memory::unlimited());
+                result = Some(matches!(opened, Err(ParquetError::InvalidInput(_))));
+            });
+            assert_eq!(result, Some(true), "{crafted:?}");
+            // Each declares 2 GiB or more; threads of the pool that first take part hold a
+            // little.
+            assert!(peak < 1 << 20, "{crafted:?}: {peak} bytes");
+        }
+    });
+}
+
+/// The heap of Parquet reads against their ledger, at every allocation: what the reader
+/// holds beyond what it reserved stays below a few kilobytes (the parallel facade's
+/// vectors, the counts it returns), for tables of strings and numbers, in every codec
+/// and both page versions, for a column whose dictionary overflows into plain pages of
+/// more than 1 MiB (`parquet` then holds a page of each encoding besides the one it
+/// reads), and for the files of production writers (`tests/parquet/`).
+#[test]
+fn the_heap_of_a_parquet_read_stays_within_its_ledger() {
+    let _alone = alone();
+    /// What a read may hold without a reservation: 2.4 KiB at most in these reads
+    /// (exploratory, #33).
+    const UNRESERVED: u64 = 8 << 10;
+
+    use std::path::Path;
+
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::parquet::{ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::{Batch, ColumnSelector, OnInvalid};
+    use parquet::basic::Compression;
+    use support::parquet::{Ids, Table, TimeType, Writing, gzip};
+
+    if cfg!(miri) {
+        return;
+    }
+    scope(|| {
+        let n = 50_000_u64;
+        let key = |i: u64| Some(format!("node-{}", splitmix(i) % 20_000).into_bytes());
+        let strings = Table {
+            ids: Ids::Strings(
+                (0..n).map(|i| key(2 * i)).collect(),
+                (0..n).map(|i| key(2 * i + 1)).collect(),
+            ),
+            weight: Some((0..n).map(|i| (i % 13 != 0).then_some(i as f64)).collect()),
+            time: Some((
+                TimeType::Nanos,
+                (0..n)
+                    .map(|i| Some(i.cast_signed() * 1_000_000_007))
+                    .collect(),
+            )),
+            kind: Some(
+                (0..n)
+                    .map(|i| Some(vec![b'a' + (i % 3) as u8; 1 + (i % 50) as usize]))
+                    .collect(),
+            ),
+            optional: true,
+        };
+        let numbers = Table {
+            ids: Ids::Int64(
+                (0..n)
+                    .map(|i| Some((splitmix(i) % 1_000_000).cast_signed()))
+                    .collect(),
+                (0..n).map(|i| Some(i.cast_signed())).collect(),
+            ),
+            weight: None,
+            time: None,
+            kind: None,
+            optional: false,
+        };
+        let mut files = Vec::new();
+        for (table, delta) in [
+            (&strings, false),
+            (&strings, true),
+            (&numbers, true),
+            (&numbers, false),
+        ] {
+            for (compression, v2, dictionary) in [
+                (Compression::UNCOMPRESSED, false, true),
+                (Compression::SNAPPY, true, false),
+                (gzip(), false, false),
+                (Compression::SNAPPY, false, true),
+            ] {
+                let writing = Writing {
+                    compression,
+                    v2,
+                    dictionary,
+                    delta,
+                    split: true,
+                    rows_per_page: 3000,
+                    rows_per_group: 20_000,
+                    ..Writing::default()
+                };
+                let options = ParquetOptions {
+                    weight: table.weight.as_ref().map(|_| ColumnSelector::from("w")),
+                    time: table.time.as_ref().map(|_| ColumnSelector::from("t")),
+                    kind: table.kind.as_ref().map(|_| ColumnSelector::from("k")),
+                    on_invalid: OnInvalid::Skip,
+                    ..ParquetOptions::default()
+                };
+                files.push((
+                    format!("{compression:?} v2 {v2} dictionary {dictionary} delta {delta}"),
+                    table.write(&writing),
+                    options,
+                ));
+            }
+        }
+        // Pages of 40,000 strings in `DELTA_BYTE_ARRAY`: the lengths of a page's values, which
+        // the decoder reads at once, are most of what it holds.
+        files.push((
+            "delta, pages of 40,000 strings".to_owned(),
+            strings.write(&Writing {
+                delta: true,
+                dictionary: false,
+                rows_per_page: 40_000,
+                rows_per_group: 50_000,
+                ..Writing::default()
+            }),
+            ParquetOptions {
+                weight: Some(ColumnSelector::from("w")),
+                time: Some(ColumnSelector::from("t")),
+                kind: Some(ColumnSelector::from("k")),
+                on_invalid: OnInvalid::Skip,
+                ..ParquetOptions::default()
+            },
+        ));
+        // 700,000 ids from 4,000 keys, a dictionary page of 48 KB and indices of 12 bits in
+        // a page of 1.05 MB; then distinct ids, past the dictionary's 64 KiB, in plain pages
+        // of 1.5 MB.
+        let fallback = |i: u64| {
+            Some(if i < 700_000 {
+                format!("k{:07}", splitmix(i) % 4000).into_bytes()
+            } else {
+                format!("u{i:011}").into_bytes()
+            })
+        };
+        let fallback = Table {
+            ids: Ids::Strings(
+                (0..920_000).map(fallback).collect(),
+                (0..920_000).map(|i| fallback(i ^ 1)).collect(),
+            ),
+            weight: None,
+            time: None,
+            kind: None,
+            optional: false,
+        };
+        files.push((
+            "dictionary, then plain pages of 1.5 MB".to_owned(),
+            fallback.write(&Writing {
+                dictionary: true,
+                dictionary_bytes: 64 << 10,
+                page_bytes: 1_500_000,
+                ..Writing::default()
+            }),
+            ParquetOptions::default(),
+        ));
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parquet");
+        for name in [
+            "duckdb-zstd.parquet",
+            "polars-zstd.parquet",
+            "pyarrow-zstd-v2.parquet",
+            "duckdb-strings-v2.parquet",
+        ] {
+            let options = ParquetOptions {
+                source: Some(ColumnSelector::from("src")),
+                target: Some(ColumnSelector::from("dst")),
+                weight: Some(ColumnSelector::from("w")),
+                time: Some(ColumnSelector::from("t")),
+                kind: Some(ColumnSelector::from("name")),
+                on_invalid: OnInvalid::Skip,
+                ..ParquetOptions::default()
+            };
+            files.push((
+                name.to_owned(),
+                std::fs::read(dir.join(name)).unwrap(),
+                options,
+            ));
+        }
+        for (name, bytes, options) in files {
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            let source = MemorySource::new(bytes);
+            counting::start();
+            let reader = ParquetReader::open(source, &options, &memory).unwrap();
+            let rows = reader.read(&memory, Batch::len).unwrap().summary.rows;
+            let phases = counting::untracked_by_phase();
+            #[expect(clippy::print_stderr, reason = "the peaks are the test's report")]
+            {
+                eprintln!(
+                    "{name}: {rows} rows, ledger peak {} B, beyond it {phases:?}",
+                    ledger.budget().peak()
+                );
+            }
+            assert!(rows > 0);
+            assert!(
+                phases.iter().all(|p| p.1 <= UNRESERVED),
+                "{name}: beyond the ledger {phases:?}"
+            );
+            drop(reader);
+            assert_eq!(ledger.budget().used(), 0, "{name}");
+        }
+    });
+}
+
+/// What `ruzstd` 0.9.1 holds for a zstd Parquet page stays within the reservation of
+/// its decompressor: for a valid page whose blocks declare 43,689 then 43,690
+/// sequences, where its list of sequences doubles (the old list beside the new one,
+/// 1.57 MB, from a frame of 48 bytes); for damaged pages that decode to 64 MiB
+/// while their header declares 32 KiB, in a window of 128 MiB or in one segment; and
+/// for blocks whose Huffman literals run past their count or whose table runs zeros to
+/// its end, alone in a page or after the valid page's blocks; and for a dictionary page
+/// of 4.26 MiB before a data page of 5 bytes, whose decoder needs the window of the
+/// dictionary page.
+#[test]
+fn a_zstd_page_holds_no_more_than_its_decompressor_reserves() {
+    let _alone = alone();
+    use everygraph_core::{Memory, MemorySource, Pages};
+    use everygraph_ingest::parquet::{ParquetError, ParquetOptions, ParquetReader};
+    use everygraph_ingest::text::{Batch, ColumnSelector};
+    use support::parquet::Crafted;
+
+    if cfg!(miri) {
+        return;
+    }
+    scope(|| {
+        // 15 bytes, then 87,379 matches of 3: 262,152 bytes, 32,769 values of 8 bytes, in
+        // a window of 128 MiB.
+        let (first, second) = (matches(43_689), matches(43_690));
+        let lead = [
+            (0, 15, &b"abcdefghijklmno"[..]),
+            (2, first.len(), &first[..]),
+            (2, second.len(), &second[..]),
+        ];
+        let valid = zstd_frame(&[0x00, 0x88], &lead);
+        let (overrun, zeros) = (huffman_overrun(), zero_runs());
+        let alone = |block: &[u8]| zstd_frame(&[0x00, 0x88], &[(2, block.len(), block)]);
+        let after = |block: &[u8]| {
+            let mut blocks = lead.to_vec();
+            blocks.push((2, block.len(), block));
+            zstd_frame(&[0x00, 0x88], &blocks)
+        };
+        let page = |frame: Vec<u8>, values: i32| Crafted {
+            codec: 6,
+            declared_uncompressed: values * 8,
+            declared_compressed: i32::try_from(frame.len()).unwrap(),
+            page: frame,
+            values,
+            rows: i64::from(values),
+            ..Crafted::of(&[])
+        };
+        // 64 MiB of RLE blocks, in a window of 128 MiB, or in one segment that declares
+        // them.
+        let rle = vec![(1, 32 << 10, &b"x"[..]); 2048];
+        let damaged = zstd_frame(&[0x00, 0x88], &rle);
+        let segment = zstd_frame(&[0xa0, 0, 0, 0, 4], &rle);
+        // Raw blocks, then an RLE block of as many bytes as the frame adds to them: a
+        // page of 558,080 values of 8 bytes that states one size, as the file writes it,
+        // 8 KiB more than its decoder's ring holds before it doubles.
+        let values = vec![b'x'; 4_464_640 - 115];
+        let mut blocks: Vec<_> = values.chunks(128 << 10).map(|b| (0, b.len(), b)).collect();
+        blocks.push((1, 115, b"x"));
+        let dictionary = zstd_frame(&[0x00, 0x88], &blocks);
+        assert_eq!(dictionary.len(), 4_464_640);
+        // One index of 20 bits, 0, in a run (`RLE_DICTIONARY`).
+        let index = [20, 2, 0, 0, 0];
+        let indices = zstd_frame(&[0x00, 0x00], &[(0, 5, &index)]);
+        let dictionary = Crafted {
+            declared_uncompressed: 5,
+            declared_compressed: i32::try_from(indices.len()).unwrap(),
+            page: indices,
+            values: 1,
+            rows: 1,
+            dictionary: Some((dictionary, 558_080)),
+            codec: 6,
+            ..Crafted::of(&[])
+        };
+        let options = ParquetOptions {
+            source: Some(ColumnSelector::Index(0)),
+            target: Some(ColumnSelector::Index(0)),
+            ..ParquetOptions::default()
+        };
+        for (name, file, rows) in [
+            ("a dictionary page", dictionary, Some(1)),
+            ("valid", page(valid, 32_769), Some(32_769)),
+            ("damaged", page(damaged, 4096), None),
+            ("one segment", page(segment, 4096), None),
+            ("Huffman literals", page(alone(&overrun), 4096), None),
+            (
+                "Huffman literals after",
+                page(after(&overrun), 32_769),
+                None,
+            ),
+            ("runs of zeros", page(alone(&zeros), 4096), None),
+            ("runs of zeros after", page(after(&zeros), 32_769), None),
+        ] {
+            let ledger = std::sync::Arc::new(ledger::Ledger::new(None, Pages::HEAP, None));
+            let memory = Memory::from(ledger.clone());
+            let source = MemorySource::new(file.bytes());
+            counting::start();
+            let reader = ParquetReader::open(source, &options, &memory).unwrap();
+            let read = reader.read(&memory, Batch::len).map(|r| r.summary.rows);
+            let phases = counting::untracked_by_phase();
+            match rows {
+                Some(rows) => assert_eq!(read.unwrap(), rows, "{name}"),
+                None => assert!(
+                    matches!(read, Err(ParquetError::InvalidInput(_))),
+                    "{read:?}"
+                ),
+            }
+            assert!(
+                phases.iter().all(|p| p.1 <= 8 << 10),
+                "{name}: beyond the ledger {phases:?}"
+            );
+        }
+    });
+}

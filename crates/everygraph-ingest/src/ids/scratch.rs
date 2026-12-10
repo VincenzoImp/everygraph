@@ -10,7 +10,9 @@ use std::num::NonZeroUsize;
 use std::sync::{Mutex, PoisonError};
 
 use everygraph_core::le::u32_at;
-use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, Pages, par, widen};
+use everygraph_core::{
+    ByteSource, MemoryAccountant, MemoryKind, MemorySource, Pages, Rounding, par, widen,
+};
 
 use super::DictionaryError;
 use super::hash::index;
@@ -385,14 +387,18 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
         let count = n.div_ceil(per_range).max(1);
         let range_len = n.div_ceil(count).max(1);
         let count = n.div_ceil(range_len).max(1);
+        // Each range's write buffer, and its entries in the lists of ranges and of the
+        // sources they are sealed into.
+        let each = WRITE_BUFFER + size_of::<Spill<Sc::Writer>>() + size_of::<Sc::Source>();
         let buffers = Reservation::new(
             accountant,
             "id dictionary write buffers",
-            count * widen(WRITE_BUFFER),
+            count * widen(each),
         )?;
-        let ranges = (0..count)
-            .map(|_| Spill::new(scratch, "id dictionary scatter"))
-            .collect::<io::Result<_>>()?;
+        let mut ranges = Vec::with_capacity(index(count));
+        for _ in 0..count {
+            ranges.push(Spill::new(scratch, "id dictionary scatter")?);
+        }
         Ok(Self {
             n,
             range_len,
@@ -466,19 +472,23 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
             ranges,
             _buffers,
         } = self;
-        let sources = ranges
-            .into_iter()
-            .map(|s| s.seal(scratch))
-            .collect::<io::Result<Vec<_>>>()?;
+        let mut sources = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            sources.push(range.seal(scratch)?);
+        }
         let mut position = 0_u64;
         if let Some(o) = offsets.as_deref_mut() {
             o.write(&0_u64.to_le_bytes())?;
         }
+        let rounding = accountant.pages().rounding();
         in_rounds(
             accountant,
             "id dictionary scatter",
             sources.len(),
-            |r| sources[r].len().saturating_mul(3).saturating_add(1 << 16),
+            |r| {
+                let targets = range_len.min(n - widen(r) * range_len);
+                placing(width, sources[r].len(), targets, rounding)
+            },
             |r, grant| {
                 let base = widen(r) * range_len;
                 let len = range_len.min(n - base);
@@ -500,6 +510,25 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
             },
         )
     }
+}
+
+/// The blocks [`placing`] counts.
+pub(crate) const PLACING_BLOCKS: usize = 4;
+
+/// What [`Scatter::finish`] holds to place one range of `targets` targets from its
+/// `records` bytes of records, whose payloads are `width` bytes or of any length: the
+/// records read, and what [`place`] makes of them, each block as `rounding` counts it.
+pub(crate) fn placing(width: Option<usize>, records: u64, targets: u64, rounding: Rounding) -> u64 {
+    let placed: [u64; PLACING_BLOCKS - 1] = match width {
+        Some(w) => [targets * widen(w), targets, 0],
+        // A record has a head of 8 bytes before its payload.
+        None => [
+            targets * widen(size_of::<(usize, &[u8])>()),
+            records.saturating_sub(8 * targets),
+            4 * targets,
+        ],
+    };
+    rounding.block(records) + placed.iter().map(|&b| rounding.block(b)).sum::<u64>()
 }
 
 /// Orders the records of one range `base..base + len`: payloads concatenated in target
@@ -575,8 +604,11 @@ fn place(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+
     use super::*;
-    use everygraph_core::Budget;
+    use everygraph_core::{Budget, InsufficientBudget};
 
     fn scatter_and_read(
         n: u32,
@@ -643,6 +675,20 @@ mod tests {
         assert!(seen.iter().copied().eq((0..100).map(|i| (i, i))));
         assert_eq!(budget.used(), 0);
         assert_eq!(budget.peak(), budget.limit());
+    }
+
+    /// A scatter reserves, for each of its ranges, a write buffer and its entries in the
+    /// lists of ranges and of their sources, each list made at its length.
+    #[test]
+    fn a_scatter_reserves_its_buffers_and_the_entries_of_its_ranges() {
+        let budget = Budget::new(1 << 30);
+        let s = Scatter::new(&MemoryScratch, &budget, 3 << 18, Some(4), 8, 1).unwrap();
+        let count = s.range_count();
+        assert_eq!(count, 192);
+        let entry = size_of::<Spill<Vec<u8>>>() + size_of::<MemorySource<Vec<u8>>>();
+        assert_eq!(budget.used(), widen(count * (WRITE_BUFFER + entry)));
+        assert_eq!(s.ranges.capacity(), count);
+        assert!(entry <= crate::ids::build::BUCKET_SMALL, "the plan's bound");
     }
 
     #[test]
@@ -712,5 +758,67 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, DictionaryError::Budget(_)));
         assert_eq!(budget.peak(), 100 + lists);
+        let lists_of_one = Budget::new(widen(round_entry::<()>()) - 1);
+        let err = in_rounds(
+            &lists_of_one,
+            "t",
+            1,
+            |_| 0,
+            |_, g| Ok(((), g)),
+            |_, ()| Ok(()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, DictionaryError::Budget(_)), "{err}");
+    }
+
+    /// The tasks of each round of `in_rounds` over `tasks` tasks, each of `cost` bytes, in
+    /// `budget`, where task 1 is refused memory the first time it runs, and the bytes
+    /// held in `budget` while the first round runs.
+    fn rounds(budget: &Budget, tasks: usize, cost: u64, refuse_once: bool) -> (Vec<usize>, u64) {
+        let refused = AtomicBool::new(!refuse_once);
+        let first_round = AtomicU64::new(0);
+        let (mut sizes, ran) = (Vec::new(), AtomicUsize::new(0));
+        in_rounds(
+            budget,
+            "t",
+            tasks,
+            |_| cost,
+            |t, g| {
+                let _ = first_round.compare_exchange(0, budget.used(), Relaxed, Relaxed);
+                ran.fetch_add(1, Relaxed);
+                if t == 1 && !refused.swap(true, Relaxed) {
+                    return Err(InsufficientBudget::new("t", 1, 0).into());
+                }
+                Ok(((), g))
+            },
+            |_, ()| {
+                let ran = ran.swap(0, Relaxed);
+                if ran > 0 {
+                    sizes.push(ran);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        (sizes, first_round.into_inner())
+    }
+
+    /// A round whose lists do not fit for every task left halves them until they do,
+    /// takes the tasks whose grants fit, and keeps the lists of those it took; a round
+    /// in which a task is refused memory is followed by one of half as many tasks, and a
+    /// round that completes by one of twice as many.
+    #[test]
+    fn rounds_halve_on_refusals_and_double_on_success() {
+        let entry = widen(round_entry::<()>());
+        let per_grant = widen(size_of::<Mutex<Option<Reservation<'static>>>>());
+        let cost = entry / 2;
+        // Lists of four tasks and the grants of two; not the lists of eight.
+        let budget = Budget::new(4 * entry + 2 * cost);
+        let (sizes, held) = rounds(&budget, 8, cost, false);
+        assert_eq!(sizes, [2, 3, 3]);
+        assert_eq!(held, 4 * per_grant + 2 * (entry - per_grant) + 2 * cost);
+        // Task 1 refused in the first round, of six: then three, then the last two.
+        let (sizes, _) = rounds(&Budget::new(1 << 30), 6, 1, true);
+        assert_eq!(sizes, [6, 3, 2]);
     }
 }

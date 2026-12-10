@@ -664,7 +664,7 @@ where
         ),
         ledger,
         in_adjacency,
-        working: input.dictionary.working()?,
+        working: input.dictionary.working(memory.pages().rounding())?,
     };
     let nodes = input.dictionary.len();
     let directed = cx.graph.directed;

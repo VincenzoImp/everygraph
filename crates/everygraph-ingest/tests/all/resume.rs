@@ -495,7 +495,7 @@ fn each_check_of_r7_decides_what_is_kept() {
     let job = job.unwrap();
     assert_eq!(job.found().restarts, [Restart::InputChanged]);
     assert!(job.found().kept.is_empty());
-    assert_eq!(names(job.dir()), ["lock", "manifest.json"]);
+    assert_eq!(names(job.dir()), ["holder", "lock", "manifest.json"]);
     drop(job);
 
     // A phase's version, its layout, a kept file: each makes that checkpoint again.
@@ -831,8 +831,8 @@ impl Store for FullDisk {
         Quick.owned(path)
     }
 
-    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<std::fs::File>> {
-        Quick.lock(path, mark)
+    fn lock(&self, path: &Path) -> io::Result<Option<std::fs::File>> {
+        Quick.lock(path)
     }
 
     fn create(&self, path: &Path) -> io::Result<Filling> {
@@ -989,8 +989,8 @@ impl Store for Foreign {
         false
     }
 
-    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<std::fs::File>> {
-        Quick.lock(path, mark)
+    fn lock(&self, path: &Path) -> io::Result<Option<std::fs::File>> {
+        Quick.lock(path)
     }
 
     fn create(&self, path: &Path) -> io::Result<Unsynced> {
@@ -1079,14 +1079,14 @@ fn a_second_run_of_a_job_is_refused_from_its_first_instant() {
     let first = named(root, &spec, 4);
     Disk.create_dir(&first).unwrap();
     let full = format!("{:032x}", spec.fingerprint());
-    let held = Disk.lock(&first.join("lock"), &full).unwrap().unwrap();
+    let held = Disk.lock(&first.join("lock")).unwrap().unwrap();
+    std::fs::write(first.join("holder"), &full).unwrap();
     let second = Job::open(root, &spec, &StopAt::new(None));
     assert!(matches!(second, Err(JobError::Busy(_))), "{second:?}");
     drop(held);
-    let other = Disk
-        .lock(&first.join("lock"), "another job")
-        .unwrap()
-        .unwrap();
+    // Another job whose fingerprint starts with the same four digits.
+    let other = Disk.lock(&first.join("lock")).unwrap().unwrap();
+    std::fs::write(first.join("holder"), format!("{}{:028x}", &full[..4], 0)).unwrap();
     let job = Job::open(root, &spec, &StopAt::new(None)).unwrap();
     assert_eq!(job.dir(), named(root, &spec, 5));
     drop((job, other));
@@ -1223,7 +1223,7 @@ fn a_stop_while_checking_kept_work_or_copying_the_input_is_prompt() {
     );
     let scratch: u64 = names(&job_dir(root))
         .iter()
-        .filter(|n| !["lock", "manifest.json"].contains(&n.as_str()))
+        .filter(|n| !["holder", "lock", "manifest.json"].contains(&n.as_str()))
         .map(|n| std::fs::metadata(job_dir(root).join(n)).unwrap().len())
         .sum();
     assert!(scratch > 0);
@@ -1259,7 +1259,7 @@ fn a_lock_taken_on_a_removed_file_is_taken_again() {
     let held = dir("lock-race");
     let root = held.path();
     let path = root.join("lock");
-    let ending = Disk.lock(&path, "a").unwrap().unwrap();
+    let ending = Disk.lock(&path).unwrap().unwrap();
     // The arriving run opened the file before the ending run removed it.
     let stale = std::fs::File::open(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
@@ -1267,10 +1267,9 @@ fn a_lock_taken_on_a_removed_file_is_taken_again() {
     assert!(stale.try_lock().is_ok(), "the removed file is free to lock");
     stale.unlock().unwrap();
     let arriving = Disk
-        .lock(&path, "b")
+        .lock(&path)
         .unwrap()
         .expect("the lock on the file at the name");
-    assert_eq!(std::fs::read(&path).unwrap(), b"b");
-    assert!(Disk.lock(&path, "c").unwrap().is_none(), "held");
+    assert!(Disk.lock(&path).unwrap().is_none(), "held");
     drop((arriving, stale));
 }

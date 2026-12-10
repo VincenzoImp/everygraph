@@ -263,7 +263,7 @@ What is mutated:
   by default, as Google treats capacity arithmetic as arid. Here a wrong capacity breaks
   the memory promise, so `skip_calls_defaults = false`. Only a test that compares the
   budget's ledger with what a counting allocator saw can kill them: the format's
-  `tests/heap.rs`, ingest's `tests/heap_peak.rs` and community's `tests/heap.rs` (the
+  `tests/heap.rs`, ingest's `tests/heap_peak/` and community's `tests/heap.rs` (the
   counting allocator of `everygraph-memtest`, included by `#[path]`) hold such tests for
   every sizing rule of these crates, since a mutant of a crate does not run the no-OOM suite of
   `everygraph-memtest`. The kernels' `tests/heap.rs` holds them for the hop counts of

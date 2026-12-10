@@ -26,7 +26,7 @@ const MAX_BLOCK: u64 = 128 << 10;
 const READ_BLOCK: usize = 1 << 20;
 
 /// What a gzip decoder holds: its window and its read buffer of 32 KiB each, its state
-/// (`flate2` 1.1 over `zlib-rs`: 78 kB counted, `tests/heap_peak.rs`), and the header of
+/// (`flate2` 1.1 over `zlib-rs`: 78 kB counted, `tests/heap_peak/`), and the header of
 /// the member it reads. `flate2` keeps the extra field (up to 65,535 B) in a list of its
 /// length, and the name and the comment (up to 65,535 B each) in lists that double, the
 /// last one beside its old list while it grows; a member's header is dropped before the

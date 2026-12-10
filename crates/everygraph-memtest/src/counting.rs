@@ -52,7 +52,7 @@
 //! test -p everygraph-memtest --test counting --test readers`.
 //!
 //! The heap tests of other crates (`everygraph-core`'s `tests/heap.rs`,
-//! `everygraph-format`'s `tests/heap.rs`, `everygraph-ingest`'s `tests/heap_peak.rs`,
+//! `everygraph-format`'s `tests/heap.rs`, `everygraph-ingest`'s `tests/heap_peak/`,
 //! `everygraph-community`'s `tests/heap.rs`) include this file and
 //! [`ledger`](crate::ledger) by `#[path]`, so that a mutant of those crates meets them;
 //! they have no `unsafe` of their own. The two may use only `std`, `everygraph_core` and

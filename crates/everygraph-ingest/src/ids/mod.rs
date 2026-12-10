@@ -202,7 +202,7 @@ pub(crate) use dict::{bitmap_tried, resident_least, working_for};
 pub(crate) use kind::check_stored;
 pub use kind::{IdColumnType, Key, KeyKind, MAX_KEY_BYTES, OwnedKey, SAMPLE_SIZE};
 pub(crate) use lengths::KeyLengths;
-pub(crate) use scratch::{Buf, buf};
+pub(crate) use scratch::{Buf, PLACING_BLOCKS, buf};
 pub use scratch::{MemoryScratch, Scratch};
 
 /// How dense ids — and so graph order — are assigned when a dictionary is built.

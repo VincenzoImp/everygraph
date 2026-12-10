@@ -3,7 +3,7 @@
 //! The file operations of a job's directory ([`Store`]) and those of the disk ([`Disk`]).
 
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io;
 use std::ops::Range;
 use std::path::Path;
 
@@ -32,13 +32,13 @@ pub trait Store: Sync {
     /// the only kind of directory a job takes over, empties or removes.
     fn owned(&self, path: &Path) -> bool;
 
-    /// Holds the lock file `path`, made if needed, until the lock is dropped, and writes
-    /// `mark` in it: `None` when a live process holds it.
+    /// Holds the lock file `path`, made if needed, until the lock is dropped: `None`
+    /// when a live process holds it.
     ///
     /// # Errors
     ///
-    /// The file cannot be made, locked or written.
-    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<Self::Lock>>;
+    /// The file cannot be made or locked.
+    fn lock(&self, path: &Path) -> io::Result<Option<Self::Lock>>;
 
     /// Makes `path` empty, or a new file.
     ///
@@ -139,10 +139,10 @@ impl Store for Disk {
     /// The file locked is the one at `path` once the lock is taken: a run that removed
     /// it (`close`) in between leaves a file no other run will find, so the lock is
     /// taken again on the file now there.
-    fn lock(&self, path: &Path, mark: &str) -> io::Result<Option<File>> {
+    fn lock(&self, path: &Path) -> io::Result<Option<File>> {
         // A file removed under each try means runs are ending and starting: busy.
         for _ in 0..8 {
-            let mut file = File::options()
+            let file = File::options()
                 .create(true)
                 .truncate(false)
                 .write(true)
@@ -152,12 +152,9 @@ impl Store for Disk {
                 Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
                 Err(std::fs::TryLockError::Error(e)) => return Err(e),
             }
-            if !still_named(&file, path)? {
-                continue;
+            if still_named(&file, path)? {
+                return Ok(Some(file));
             }
-            file.set_len(0)?;
-            file.write_all(mark.as_bytes())?;
-            return Ok(Some(file));
         }
         Ok(None)
     }

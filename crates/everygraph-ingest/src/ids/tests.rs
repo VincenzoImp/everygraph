@@ -8,7 +8,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, NodeId};
+use everygraph_core::{ByteSource, MemoryAccountant, MemoryKind, MemorySource, NodeId, Rounding};
 use everygraph_io::faults::{FaultPlan, Faults, Faulty};
 use proptest::prelude::*;
 
@@ -703,6 +703,7 @@ fn a_failed_read_is_of_the_scratch_or_of_a_section() {
             matches!(built, Err(DictionaryError::ScratchRead(_))),
             "read {reads} of the scratch: {built:?}"
         );
+        assert!(caused_by::<ReadError>(&built.unwrap_err()));
         reads += 1;
     }
     assert!(reads > 0, "no read of the scratch failed");
@@ -728,9 +729,16 @@ fn a_failed_read_is_of_the_scratch_or_of_a_section() {
             matches!(looked, Err(DictionaryError::Read(_))),
             "read {reads} of a section: {looked:?}"
         );
+        assert!(caused_by::<ReadError>(&looked.unwrap_err()));
         reads += 1;
     }
     assert!(reads > 0, "no read of a section failed");
+}
+
+/// Whether the cause of `error` ([`std::error::Error::source`]) is an `E`: what a caller
+/// that walks the chain names.
+fn caused_by<E: std::error::Error + 'static>(error: &DictionaryError) -> bool {
+    std::error::Error::source(error).is_some_and(<dyn std::error::Error>::is::<E>)
 }
 
 #[test]
@@ -745,6 +753,7 @@ fn a_budget_that_cannot_hold_the_work_is_refused() {
     let err =
         build_dictionary(&source, &BuildOptions::default(), &budget, &MemoryScratch).unwrap_err();
     assert!(matches!(err, DictionaryError::Budget(_)), "{err}");
+    assert!(caused_by::<InsufficientBudget>(&err));
     assert_eq!(budget.available(), budget.limit());
 }
 
@@ -776,6 +785,31 @@ fn an_empty_input_gives_an_empty_dictionary() {
         let again = reopen(&dict, &budget);
         assert!(again.is_empty());
     }
+}
+
+/// A renumbering's scatters take ranges of a third of its task: 165,000 keys of a split
+/// dictionary renumber within 2 MiB, where a task is 1 MiB and each of the 4-byte ids'
+/// scatters makes 4 ranges of 349,525 bytes (a write buffer of 64 KiB each, one range
+/// placed at a time in about 600 KB). Ranges of 4,096 keys, the least a range takes,
+/// would need 41 write buffers (2.6 MiB); ranges of 3 MiB, one range placed in 2.1 MB.
+#[test]
+fn a_renumbering_takes_ranges_that_fit_its_budget() {
+    let keys = addresses(1 << 18, 1 << 18);
+    let options = BuildOptions::default().with_layout(Layout::Split);
+    let building = Budget::new(1 << 30);
+    let dict = build(
+        IdColumnType::Utf8,
+        &keys,
+        options,
+        &building,
+        &MemoryScratch,
+    );
+    let n = dict.len();
+    assert!(n > 160_000, "{n}");
+    let perm: Vec<u32> = (0..n).map(|i| (i + 1) % n).collect();
+    let budget = Budget::new(2 << 20);
+    let renumbered = dict.renumber(&perm, &MemoryScratch, &budget);
+    assert!(renumbered.is_ok(), "{:?}", renumbered.err());
 }
 
 #[test]
@@ -1583,7 +1617,13 @@ fn lengths_of(keys: &[In]) -> KeyLengths {
 /// What the hashed form of keys of `lengths` needs at the least in the default layout,
 /// before its sample is taken.
 fn hashed_least(lengths: &KeyLengths) -> Working {
-    build::hashed_least(lengths, build::Sampled::Unknown, Layout::Split, false)
+    build::hashed_least(
+        lengths,
+        build::Sampled::Unknown,
+        Layout::Split,
+        false,
+        Rounding::NONE,
+    )
 }
 
 /// Builds the dictionary of `keys` (text, ids in first-appearance order) in exactly the
@@ -1778,7 +1818,7 @@ fn a_sketch_of_keys_chosen_against_its_hash_is_not_believed() {
     build_dictionary(&source, &options, &unlimited, &MemoryScratch).unwrap();
     assert_eq!(source.told(), [(read, false)]);
     let sure = source.first();
-    let budget = Budget::new(sure.needs().1.building);
+    let budget = Budget::new(sure.needs(Rounding::NONE).1.building);
     build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
 }
 
@@ -1804,7 +1844,7 @@ fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
         "{:?}",
         believed.told()
     );
-    let budget = Budget::new(sketch.needs().1.building);
+    let budget = Budget::new(sketch.needs(Rounding::NONE).1.building);
     let source = Told::new(keys.clone(), |c| !c.likely());
     let failed = build_dictionary(&source, &options, &budget, &MemoryScratch);
     assert!(
@@ -1813,9 +1853,9 @@ fn a_build_that_fails_after_a_sketch_is_told_the_keys_read() {
     );
     assert_eq!(source.told(), [(sketch.keys(), true), (read, false)]);
     let sure = source.told.lock().unwrap()[1];
-    assert!(sure.needs().1.building > sketch.needs().1.building);
+    assert!(sure.needs(Rounding::NONE).1.building > sketch.needs(Rounding::NONE).1.building);
     let source = Told::new(keys, |_| false);
-    let budget = Budget::new(sure.needs().1.building);
+    let budget = Budget::new(sure.needs(Rounding::NONE).1.building);
     build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
     assert_eq!(source.told(), [(sketch.keys(), true)]);
 }
@@ -1844,7 +1884,7 @@ fn sparse_integers_chosen_against_the_hash_build_in_the_least_their_bitmap_names
     let n = u64::try_from(n).unwrap();
     assert_eq!(source.told(), [(n, true)]);
     source.told.lock().unwrap().clear();
-    let (_, working) = exact.needs();
+    let (_, working) = exact.needs(Rounding::NONE);
     let budget = Budget::new(working.collecting.max(working.building));
     let built = build_dictionary(&source, &options, &budget, &MemoryScratch).unwrap();
     assert_eq!(u64::from(built.dictionary.len()), n);
@@ -1961,7 +2001,10 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
         );
         let (built, told, exact, _) = build(&keys, 1 << 30, 1 << 29, |_| false);
         assert_eq!((built.ok(), told.len()), (Some(n), 1));
-        let ((resident, working), (at_most, bounds)) = (exact[0].needs(), bound[0].needs());
+        let ((resident, working), (at_most, bounds)) = (
+            exact[0].needs(Rounding::NONE),
+            bound[0].needs(Rounding::NONE),
+        );
         assert_eq!(
             working.collecting,
             held.filled + passes.collecting - build::SKETCH_BYTES
@@ -1995,7 +2038,7 @@ fn a_bitmap_the_budget_does_not_hold_is_planned_from_a_count_of_its_keys() {
             let (failed, told, counted, _) = build(&keys, small + tables.filled, beside, |_| true);
             assert!(failed.is_err() && told.len() == 1, "{step}: {failed:?}");
             assert_eq!(
-                counted[0].needs().1.collecting,
+                counted[0].needs(Rounding::NONE).1.collecting,
                 working.collecting,
                 "{step}"
             );
@@ -2351,7 +2394,7 @@ proptest! {
         layout in prop_oneof![Just(Layout::Split), Just(Layout::SlotOrdered)],
     ) {
         let hashed_least = |lengths: &KeyLengths| {
-            build::hashed_least(lengths, build::Sampled::Unknown, layout, false)
+            build::hashed_least(lengths, build::Sampled::Unknown, layout, false, Rounding::NONE)
         };
         let spread = |i: u64| i.wrapping_mul(2_654_435_761) % n;
         let name = |i: u64| {
@@ -2378,7 +2421,7 @@ proptest! {
                 let held: Vec<u64> = (0..n).map(|i| i * step).filter(|&k| k < 1 << 32).collect();
                 let largest = Some((n - 1) * step).filter(|&k| k < 1 << 32);
                 let tried = dict::bitmap_tried(&held);
-                dict::working_for(&KeyLengths::uniform(n, 8), largest, tried, true, layout)
+                dict::working_for(&KeyLengths::uniform(n, 8), largest, tried, true, layout, Rounding::NONE)
             }
         };
         let source = Keys { column, keys, chunk: 4096 };
@@ -2416,7 +2459,7 @@ proptest! {
         let source = Told::new((0..2 * n).map(name).collect(), |_| false);
         build_dictionary(&source, &options, &Budget::unlimited(), &MemoryScratch).unwrap();
         let collected = source.first();
-        let least = collected.needs().1.building.max(hashed_least(&KeyLengths::default()).collecting);
+        let least = collected.needs(Rounding::NONE).1.building.max(hashed_least(&KeyLengths::default()).collecting);
         for room in [least, least + above] {
             source.told.lock().unwrap().clear();
             let budget = Budget::new(room);
@@ -2457,12 +2500,12 @@ proptest! {
         };
         let options = BuildOptions::default().with_kind(KeyKind::Bytes).with_layout(layout);
         let source = Told::new((0..n + n / 2).map(name).collect(), |_| false);
-        let before = build::hashed_least(&lengths_of(&source.keys.keys), build::Sampled::Unknown, layout, false);
+        let before = build::hashed_least(&lengths_of(&source.keys.keys), build::Sampled::Unknown, layout, false, Rounding::NONE);
         let mut rooms = vec![before.collecting.max(before.building)];
         for i in 0..4 {
             if i == 1 {
                 let collecting = before.collecting;
-                rooms.push(source.first().needs().1.building.max(collecting));
+                rooms.push(source.first().needs(Rounding::NONE).1.building.max(collecting));
             }
             let room = rooms[i / 2] + (i as u64 % 2) * above;
             source.told.lock().unwrap().clear();

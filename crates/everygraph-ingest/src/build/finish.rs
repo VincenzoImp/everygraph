@@ -70,6 +70,17 @@ pub(super) struct BucketOut {
 /// What the buffers of a bucket being finished are allocated as.
 const PURPOSE: &str = "bucket being finished";
 
+/// What the buckets being finished are reserved as.
+const FINISHING: &str = "buckets being finished";
+
+/// What a round holds for each of its buckets in its lists, beside the bucket's
+/// buffers: its reservation, its offset and its result.
+pub(super) const ROUND_ENTRY: u64 = widen(
+    size_of::<Option<Reservation>>()
+        + size_of::<u64>()
+        + size_of::<Option<Result<BucketOut, BuildError>>>(),
+);
+
 /// How the lists of an adjacency are finished.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Finish<'c> {
@@ -209,21 +220,30 @@ pub(super) fn finish_round<T: Item>(
     round: usize,
     how: Finish<'_>,
     memory: &Memory,
-) -> Result<Vec<BucketOut>, BuildError> {
+) -> Result<(Vec<BucketOut>, Reservation), BuildError> {
     let (first, end) = (layout.rounds[round], layout.rounds[round + 1]);
     // Every bucket's memory is reserved before any is finished, so that a refusal does
-    // not depend on the schedule; each keeps what its result holds.
-    let mut held = Vec::with_capacity(end - first);
+    // not depend on the schedule; each keeps what its result holds, and the round's
+    // lists stay until its buckets are written.
+    let lists_bytes = widen(end - first) * ROUND_ENTRY;
+    let lists = memory.reserve(FINISHING, MemoryKind::Anonymous, lists_bytes)?;
+    let (mut held, mut planned) = (Vec::with_capacity(end - first), 0);
     for b in first..end {
         let items = layout.offsets[b + 1] - layout.offsets[b];
         let nodes = u64::from(layout.starts[b + 1] - layout.starts[b]);
         let bytes = finish_bytes(items, nodes, layout.costs);
+        planned += bytes;
         held.push(Some(memory.reserve(
-            "buckets being finished",
+            FINISHING,
             MemoryKind::Anonymous,
-            bytes,
+            bytes - ROUND_ENTRY,
         )?));
     }
+    debug_assert_eq!(
+        lists.bytes() + held.iter().flatten().map(Reservation::bytes).sum::<u64>(),
+        planned,
+        "a round reserves what its plan counts"
+    );
     let held = Mutex::new(held);
     let offsets: Vec<u64> = layout.offsets[first..=end]
         .iter()
@@ -241,11 +261,13 @@ pub(super) fn finish_round<T: Item>(
         let out = finish_bucket(layout.starts[b], nodes, items, locals, how, reservation);
         outs.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(out);
     })?;
-    outs.into_inner()
+    let outs = outs
+        .into_inner()
         .unwrap_or_else(PoisonError::into_inner)
         .into_iter()
         .map(|out| out.expect("every bucket was finished"))
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((outs, lists))
 }
 
 /// The stored events of every entry, kept from the first bucket in which some pair
