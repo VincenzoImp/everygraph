@@ -225,22 +225,25 @@ pub(super) fn finish_round<T: Item>(
     // Every bucket's memory is reserved before any is finished, so that a refusal does
     // not depend on the schedule; each keeps what its result holds, and the round's
     // lists stay until its buckets are written.
-    let lists = memory.reserve(
-        FINISHING,
-        MemoryKind::Anonymous,
-        widen(end - first) * ROUND_ENTRY + 8,
-    )?;
-    let mut held = Vec::with_capacity(end - first);
+    let lists_bytes = widen(end - first) * ROUND_ENTRY;
+    let lists = memory.reserve(FINISHING, MemoryKind::Anonymous, lists_bytes)?;
+    let (mut held, mut planned) = (Vec::with_capacity(end - first), 0);
     for b in first..end {
         let items = layout.offsets[b + 1] - layout.offsets[b];
         let nodes = u64::from(layout.starts[b + 1] - layout.starts[b]);
-        let bytes = finish_bytes(items, nodes, layout.costs) - ROUND_ENTRY;
+        let bytes = finish_bytes(items, nodes, layout.costs);
+        planned += bytes;
         held.push(Some(memory.reserve(
             FINISHING,
             MemoryKind::Anonymous,
-            bytes,
+            bytes - ROUND_ENTRY,
         )?));
     }
+    debug_assert_eq!(
+        lists.bytes() + held.iter().flatten().map(Reservation::bytes).sum::<u64>(),
+        planned,
+        "a round reserves what its plan counts"
+    );
     let held = Mutex::new(held);
     let offsets: Vec<u64> = layout.offsets[first..=end]
         .iter()
