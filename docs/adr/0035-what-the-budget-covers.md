@@ -93,7 +93,8 @@ goes, and verified on named systems.**
    kernel's memory for the process enters the reserve as a formula only when both hold:
    - it grows with the data;
    - it has caused a measured kill: the kernel killed a run under a hard limit equal to
-     its budget, and the record of that run holds the kind's figure.
+     its budget, or under its tight limit (decision 6), and the record of that run
+     holds the kind's figure.
 
    Two kinds have: the page tables, `(m + l) / 511` (the builds of com-friendster and
    wdc-host-2012, Evidence), and the page cache's index, `m / 435` (PageRank on
@@ -137,23 +138,34 @@ goes, and verified on named systems.**
    system holds for the process: a thread's kernel stack, buffer heads, extent records,
    inodes, mappings, per-CPU data, the rounding of huge pages, what the system allocator
    keeps, the page tables of the heap beyond the ledger, and each kind that decision 2
-   gives no term. None of these gets a term, and none is audited by itself. The check
-   is the whole: a run under its tight limit (decision 6).
+   gives no term. None of these gets a term, and none is audited by itself. Two checks
+   cover the margin between them. What the kernel holds for the process, and the file
+   pages it cannot drop, are checked by a run under its tight limit (decision 6). The
+   process's own anonymous memory beyond the ledger (what the allocators keep, the
+   stacks) is not: the tight limit starts from the anonymous peak that was measured.
+   That part is checked by the no-OOM suite's count of the heap beyond the ledger
+   against the fixed part, and in every cell of the validation matrix by the anonymous
+   peak against the budget ("the process within its budget").
 6. **Checked as a whole, and watched.** On Linux:
-   - *The tight-limit run.* The validation matrix runs each cell of the planner's choice
-     on a cold file, and then a second time at the same budget and with the same plan,
-     under a hard limit of the cell's peak plus the reserve of its plan. The peak is the
-     anonymous peak of its control group in the first run, or its ledger's peak when
-     that is larger (a short run ends between two samples). A first run whose limit was
-     no more than that sum is its own tight run. Under that limit the slack of the first
-     run is gone (a budget above the estimate, an estimate above what the run holds):
-     what the system holds for the process beyond the reserve has no room, and the
-     kernel kills the run. So a bound that the reserve lacks fails a check, and the
-     check names no structure of the kernel. A cell is green by three things: no kill,
-     the process within its budget, and its tight-limit run complete. A build cell has
-     no second run: the command line refuses a budget above the limit of its group
-     (P-16), and the bisection of its cell puts its budget within 1 % of the least that
-     the build accepts.
+   - *The tight-limit run.* The validation matrix runs each cold cell of the planner's
+     choice (ADR 0030 says which cells are cold) a second time, at the same budget and
+     with the same plan, under a hard limit of the cell's peak plus the reserve of its
+     plan. The peak is the anonymous peak of its control group in the first run, or its
+     ledger's peak when that is larger (a short run ends between two samples). A first
+     run whose limit was no more than that sum is its own tight run. Under that limit
+     the slack of the first run is gone (a budget above the estimate, an estimate above
+     what the run holds): the kernel's memory for the process, and the file pages it
+     cannot drop, have no room beyond the reserve, and the kernel kills the run. So a
+     bound that the reserve lacks fails a check, and the check names no structure of
+     the kernel. The limit starts from the anonymous peak, so this run says nothing of
+     the anonymous memory beyond the ledger (decision 5). A cell is green by three
+     things: no kill, the process within its budget, and a run that completes under
+     its tight limit. A second run that is killed, stopped at its timeout or not
+     complete, under a looser limit or with another plan, breaks the guarantee; a cell
+     that no run checked is listed in the report. A build cell has no second run: the
+     command line refuses a budget above the limit of its group (P-16), and the
+     bisection of its cell puts its budget within 1 % of the least that the build
+     accepts.
    - *Run facts.* A run's record holds the peaks of the kernel's memory, of the page
      tables and of the reclaimable slab of its control group. They are facts for the
      reader of a failed run: no check compares a figure with a term.
@@ -332,9 +344,10 @@ goes, and verified on named systems.**
   98.6 to 609.6 MB, and 3 of their 4 second runs were killed, with 1.1 to 3.1 MB of
   the kernel's memory against reserves of 0.7 to 2.7 MB
   (`20261210T004536Z-tight-limit-seeded-linux-x86_64`). On these files the two terms
-  are 0.4 to 2.2 MB, inside the margin: a term that is missing shows only from a file
-  of 4 to 8 GB up (arithmetic: 18.9 MB of margin on one thread against `m / 235` for
-  both terms and `m / 435` for the index).
+  are 0.4 to 2.2 MB, inside the margin: on one thread a term that is missing shows only
+  from a file of 4 to 8 GB up, and on 16 threads from 12 to 22 GB (arithmetic: a
+  margin of 18.9 MB and of 50.3 MB against `m / 235` for both terms and `m / 435` for
+  the index).
 - **The monitor's readings come early.** On the tracer's Leiden case under 16 GiB the
   file refaults passed the file's size at 65.6 s and the kill came at 559.8 s
   (`f2-21-cgroup-monitor`, the replay of 2026-12-06; one run).

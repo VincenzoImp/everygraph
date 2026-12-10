@@ -128,9 +128,9 @@ than the promise: on com-friendster PageRank at its smallest budget, a cold run 
 killed and a warm one was not (pull request 846). So on Linux such a cell reads a private
 copy of its graph file, under the run's work directory, that no other process maps,
 made before the graph's cells and deleted after them. The cold cells are the planner's
-choice at each threshold and its tight-limit run, the mapped and the streamed regime
-forced, every cell at a grid's smallest budget, and every cell on the slow drive. A cold
-cell drops the file with `posix_fadvise(DONTNEED)` before it opens it, so that it plans
+choice at each threshold on the subset's first thread count, with its tight-limit run;
+the mapped and the streamed regime forced; a grid's cells at its smallest budget but
+the in-memory regime forced; and every cell on the slow drive. A cold cell drops the file with `posix_fadvise(DONTNEED)` before it opens it, so that it plans
 as a cold process does (the planner reads what is cached), and again before each further
 run with its map closed; each time it checks with `cachestat` or `mincore` that at most
 1% of the file is still cached. A sweep drops the file before it plans, for the same
@@ -150,8 +150,14 @@ So the cell runs a second time, at the same budget and with the same plan (its r
 threads and read mode forced, and planned as under the first run's limit), under a hard
 limit of its peak plus its plan's reserve: the larger of the anonymous peak of its
 control group and its ledger's peak, plus the reserve. A first run whose limit was no
-more than that is its own tight run. Red or green is then three things: no kill, the
-process within its budget, and the tight-limit run complete; the kernel's figures of a
+more than that is its own tight run. The limit starts from the anonymous peak: the run
+checks the kernel's memory and the file pages the kernel cannot drop against the
+reserve, and the anonymous peak against the budget checks the rest. Red or green is
+then three things: no kill, the process within its budget, and a run that completes
+under the tight limit. The report takes the limit and the plan from the first run's
+row: a second run that is killed, stopped at its timeout or not complete, under a
+looser limit or with another plan, is a broken guarantee, and a cell with no such run
+is listed as not checked. The kernel's figures of a
 cell are recorded and none is checked (ADR 0035, decision 6). A build cell has no
 second run: the command line refuses a budget above its group's limit, and the
 bisection puts the build within 1% of the least it accepts.

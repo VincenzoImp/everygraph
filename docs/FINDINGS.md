@@ -2468,8 +2468,12 @@ cites this section where a choice rests on one of them.
   3.1 MB of the kernel's memory against reserves of 0.7 to 2.7 MB. The fourth held
   4.2 MB less anonymous memory than in its first run. The two terms are 0.4 to 2.2 MB
   on these files, inside the margin: a missing term shows only from a file of 4 to 8 GB
-  up (arithmetic), in cells whose budget is above the bytes of their edges, which a run
-  under 5 GB does not reach.
+  up on one thread and of 12 to 22 GB up on 16 (arithmetic), in cells whose budget is
+  above the bytes of their edges, which a run under 5 GB does not reach. The tight
+  limit starts from the anonymous peak, so these runs check the kernel's memory and the
+  file pages it cannot drop, not the anonymous memory beyond the ledger: PageRank on
+  com-orkut held 302.9 MB of anonymous memory against an estimate of 295.9 MB and
+  passed under 346.1 MB.
 - **File pages of a run on the map at its smallest budget.** Under `MemoryMax` = budget
   the pages of the graph file get what the ledger and the kernel leave of the limit:
   19 to 224 MB at the end of the runs below. A scan needs no more. PageRank, 2
