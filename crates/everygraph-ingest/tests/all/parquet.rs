@@ -485,7 +485,7 @@ fn is_invalid(result: Result<impl std::fmt::Debug, ParquetError>) -> bool {
 }
 
 /// Sizes that the file declares and its bytes do not justify are refused before they
-/// are allocated (`heap_peak.rs` checks that nothing of their size is allocated).
+/// are allocated (`tests/heap_peak/` checks that nothing of their size is allocated).
 #[test]
 fn sizes_the_bytes_do_not_justify_are_refused() {
     let values: Vec<i64> = (0..100).collect();

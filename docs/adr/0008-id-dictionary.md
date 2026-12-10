@@ -243,7 +243,7 @@ reserves its lists of grants and results with its tasks.
 scratch file, and the index of each run is in that file. The pass holds nothing in
 memory for a run.
 
-Evidence (exploratory, the counting allocator of `crates/everygraph-ingest/tests/heap_peak.rs`,
+Evidence (exploratory, the counting allocator of `crates/everygraph-ingest/tests/heap_peak/`,
 pull request 877):
 
 - The heap peak of the index's build equals its reservation to the byte: 7,085,803 B on
