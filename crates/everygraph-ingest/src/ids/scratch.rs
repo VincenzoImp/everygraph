@@ -395,9 +395,10 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
             "id dictionary write buffers",
             count * widen(each),
         )?;
-        let ranges = (0..count)
-            .map(|_| Spill::new(scratch, "id dictionary scatter"))
-            .collect::<io::Result<_>>()?;
+        let mut ranges = Vec::with_capacity(index(count));
+        for _ in 0..count {
+            ranges.push(Spill::new(scratch, "id dictionary scatter")?);
+        }
         Ok(Self {
             n,
             range_len,
@@ -471,10 +472,10 @@ impl<'a, Sc: Scratch> Scatter<'a, Sc> {
             ranges,
             _buffers,
         } = self;
-        let sources = ranges
-            .into_iter()
-            .map(|s| s.seal(scratch))
-            .collect::<io::Result<Vec<_>>>()?;
+        let mut sources = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            sources.push(range.seal(scratch)?);
+        }
         let mut position = 0_u64;
         if let Some(o) = offsets.as_deref_mut() {
             o.write(&0_u64.to_le_bytes())?;
@@ -671,6 +672,20 @@ mod tests {
         assert!(seen.iter().copied().eq((0..100).map(|i| (i, i))));
         assert_eq!(budget.used(), 0);
         assert_eq!(budget.peak(), budget.limit());
+    }
+
+    /// A scatter reserves, for each of its ranges, a write buffer and its entries in the
+    /// lists of ranges and of their sources, each list made at its length.
+    #[test]
+    fn a_scatter_reserves_its_buffers_and_the_entries_of_its_ranges() {
+        let budget = Budget::new(1 << 30);
+        let s = Scatter::new(&MemoryScratch, &budget, 3 << 18, Some(4), 8, 1).unwrap();
+        let count = s.range_count();
+        assert_eq!(count, 192);
+        let entry = size_of::<Spill<Vec<u8>>>() + size_of::<MemorySource<Vec<u8>>>();
+        assert_eq!(budget.used(), widen(count * (WRITE_BUFFER + entry)));
+        assert_eq!(s.ranges.capacity(), count);
+        assert!(entry <= crate::ids::build::BUCKET_SMALL, "the plan's bound");
     }
 
     #[test]

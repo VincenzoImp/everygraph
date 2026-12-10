@@ -55,7 +55,7 @@ pub(super) const WORKER_BASE: u64 = TABLE_BASE + FLUSH_BYTES;
 const SKETCHED_BASE: u64 = WORKER_BASE + SKETCH_BYTES;
 /// What a phase-C bucket holds beside its write buffer, at most: its spill writer, its
 /// source, its splitter and its counts in the vectors of the passes.
-const BUCKET_SMALL: usize = 512;
+pub(crate) const BUCKET_SMALL: usize = 512;
 /// Most workers a collector makes.
 const MAX_WORKERS: u64 = 1024;
 /// What a worker of a bitmap keeps at the most: its state, twice while the pool's vector

@@ -236,9 +236,10 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
         let mut mphf = Mphf::with_parts(part_bits, parts);
         let mut unit_base: Vec<u32> = Vec::with_capacity(units + 1);
         let mut total = 0_u64;
-        let mut bucket_spills = (0..bucket_count)
-            .map(|_| Spill::new(self.scratch, "id dictionary order bucket"))
-            .collect::<std::io::Result<Vec<_>>>()?;
+        let mut bucket_spills = Vec::with_capacity(bucket_count);
+        for _ in 0..bucket_count {
+            bucket_spills.push(Spill::new(self.scratch, "id dictionary order bucket")?);
+        }
         let mut bucket_counts = vec![0_u64; bucket_count];
         in_rounds(
             self.accountant,
@@ -287,10 +288,10 @@ impl<'a, Sc: Scratch> Distinct<'a, Sc> {
             task_bytes / 3,
         )?;
         let mut out = SectionWriters::new(self.scratch, self.accountant, self.layout, width)?;
-        let bucket_sources = bucket_spills
-            .into_iter()
-            .map(|s| s.seal(self.scratch))
-            .collect::<std::io::Result<Vec<_>>>()?;
+        let mut bucket_sources = Vec::with_capacity(bucket_count);
+        for spill in bucket_spills {
+            bucket_sources.push(spill.seal(self.scratch)?);
+        }
         let mut bucket_base = Vec::with_capacity(bucket_count);
         let mut acc = 0_u64;
         for c in &bucket_counts {
