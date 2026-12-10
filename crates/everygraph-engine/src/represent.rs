@@ -602,6 +602,7 @@ mod tests {
             inn: None,
             in_size: None,
             hints: Hints::default(),
+            in_memory: true,
             stored: None,
         };
         let size = InLists {
