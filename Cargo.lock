@@ -671,7 +671,6 @@ dependencies = [
  "everygraph-ingest",
  "everygraph-io",
  "everygraph-kernels",
- "rustix",
 ]
 
 [[package]]
