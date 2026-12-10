@@ -787,6 +787,31 @@ fn an_empty_input_gives_an_empty_dictionary() {
     }
 }
 
+/// A renumbering's scatters take ranges of a third of its task: 165,000 keys of a split
+/// dictionary renumber within 2 MiB, where a task is 1 MiB and each of the 4-byte ids'
+/// scatters makes 4 ranges of 349,525 bytes (a write buffer of 64 KiB each, one range
+/// placed at a time in about 600 KB). Ranges of 4,096 keys, the least a range takes,
+/// would need 41 write buffers (2.6 MiB); ranges of 3 MiB, one range placed in 2.1 MB.
+#[test]
+fn a_renumbering_takes_ranges_that_fit_its_budget() {
+    let keys = addresses(1 << 18, 1 << 18);
+    let options = BuildOptions::default().with_layout(Layout::Split);
+    let building = Budget::new(1 << 30);
+    let dict = build(
+        IdColumnType::Utf8,
+        &keys,
+        options,
+        &building,
+        &MemoryScratch,
+    );
+    let n = dict.len();
+    assert!(n > 160_000, "{n}");
+    let perm: Vec<u32> = (0..n).map(|i| (i + 1) % n).collect();
+    let budget = Budget::new(2 << 20);
+    let renumbered = dict.renumber(&perm, &MemoryScratch, &budget);
+    assert!(renumbered.is_ok(), "{:?}", renumbered.err());
+}
+
 #[test]
 fn renumbering_changes_ids_and_keeps_keys_and_graph_order() {
     let cases = [
