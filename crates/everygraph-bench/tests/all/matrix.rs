@@ -17,7 +17,7 @@ use std::time::Instant;
 use everygraph_bench::datasets::Registry;
 use everygraph_bench::matrix::cell::{self, Cell, Forced, Op, Read};
 use everygraph_bench::matrix::report::{
-    Matrix, guarantees, other_plans, regrets, steps, text, verdict,
+    Matrix, guarantees, other_plans, regrets, steps, text, unchecked, verdict,
 };
 use everygraph_bench::matrix::throttle::{Throttle, Wait};
 use everygraph_core::{ByteSource, Clock, MemorySource, ReadError};
@@ -204,6 +204,7 @@ fn run(
         read,
         read_rate: None,
         cold: false,
+        plan_limit: None,
         repetitions: 2,
     })
     .expect("cell")
@@ -359,6 +360,7 @@ fn the_sweep_names_the_plan_that_runs_at_each_threshold() {
             read: None,
             read_rate: None,
             cold: false,
+            plan_limit: None,
             repetitions: 1,
         })
         .expect("cell")
@@ -396,6 +398,40 @@ fn the_sweep_names_the_plan_that_runs_at_each_threshold() {
             );
         }
     }
+}
+
+/// A cell with a plan limit plans as a process whose memory limit that is, whatever
+/// limit it runs under: so a tight-limit run keeps the plan of its first run. The
+/// planner is the source of truth: a budget above the limit is more than the machine
+/// has (P-16), refused before any plan, and at the limit the cell runs and records the
+/// memory it planned with.
+#[test]
+fn a_cell_with_a_plan_limit_plans_as_a_process_under_that_limit() {
+    let dir = scratch("plan-limit");
+    let graph = families(&dir).swap_remove(0);
+    let at = |memory, plan_limit| {
+        cell::run(&Cell {
+            graph: graph.clone(),
+            op: Op::Wcc,
+            iterations: cell::ITERATIONS,
+            memory: Some(memory),
+            threads: NonZeroUsize::new(2),
+            regime: None,
+            read: None,
+            read_rate: None,
+            cold: false,
+            plan_limit,
+            repetitions: 1,
+        })
+        .expect("cell")
+    };
+    let limit = 256 << 20;
+    let above = at(limit + 1, Some(limit));
+    assert_eq!(above["status"], "usage", "{above}");
+    let within = at(limit, Some(limit));
+    assert_eq!(within["status"], "ok", "{within}");
+    assert_eq!(within["machine"]["total_bytes"], limit, "{within}");
+    assert_eq!(at(limit + 1, None)["status"], "ok");
 }
 
 /// Rows in which every guarantee holds: a refusal and its smallest budget, the chosen
@@ -629,102 +665,193 @@ fn the_report_names_each_broken_guarantee_and_only_it() {
     assert_eq!(checked["a view's estimate never above its parent's"], 1);
 }
 
-/// A Linux cell of `good_rows` that read its file cold under its budget, with the
-/// kernel's memory of its control group: the peaks its parent sampled, its own readings
-/// at its start and at the end of its run, and its plan's reserve.
-fn kernel_row() -> Value {
+/// The cell of `good_rows` at 200 as the first run of a cold cell of the planner's choice
+/// under a hard limit of its budget, 200 MiB: an anonymous peak of 100 MiB, a ledger's
+/// peak of 110 MiB and a reserve of 40 MiB, so a tight limit of 150 MiB.
+fn cold_row() -> Value {
     let mut r = good_rows()[3].clone();
-    r["machine"]["os"] = json!("linux");
+    r["matrix"]["cold"] = json!(true);
+    r["cell"]["budget_bytes"] = json!(200 << 20);
     r["cell"]["threads"] = json!(2);
+    r["cell"]["read_mode"] = json!("direct");
+    r["cell"]["estimated_peak_bytes"] = json!(190 << 20);
+    r["cell"]["ledger_peak_bytes"] = json!(110 << 20);
     r["cell"]["reserve"] =
         json!({"bytes": 40 << 20, "page_tables_bytes": 1 << 20, "index_bytes": 2 << 20});
-    r["cell"]["kernel"] = json!({
-        "start": {"pagetables": 100 << 10, "slab_reclaimable": 10 << 10, "kernel": 200 << 10},
-        "end": {"pagetables": 900 << 10, "slab_reclaimable": 2 << 20, "kernel": 3 << 20},
-    });
-    r["process"]["kernel_peak_bytes"] = json!(3 << 20);
-    r["process"]["pagetables_peak_bytes"] = json!(1 << 20);
-    r["process"]["slab_reclaimable_peak_bytes"] = json!(1 << 20);
+    r["process"]["limit_bytes"] = json!(200 << 20);
+    r["process"]["anon_peak_bytes"] = json!(100 << 20);
     r
 }
 
-/// Each figure of the kernel is checked against its own term of the plan's reserve (ADR
-/// 0035, decision 6), the page tables and the slab as what the run added to its start,
-/// with the slack of the reserve's fixed part: 64 KiB and 16 KiB a thread of tables,
-/// 32 KiB of slab. A term taken out of the reserve fails its check while the whole
-/// reserve still has slack, as a seeded bug in `everygraph_core::reserve` would.
+/// The second run of [`cold_row`]: the same budget and plan under its tight limit, with
+/// the kernel's figures of its control group.
+fn tight_row() -> Value {
+    let mut r = cold_row();
+    r["role"] = json!("tight");
+    r["process"]["limit_bytes"] = json!(150 << 20);
+    r["process"]["kernel_peak_bytes"] = json!(3 << 20);
+    r["process"]["pagetables_peak_bytes"] = json!(1 << 20);
+    r["process"]["slab_reclaimable_peak_bytes"] = json!(2 << 20);
+    r
+}
+
+/// A cold cell of the planner's choice completes under a hard limit of no more than its
+/// peak plus its reserve (ADR 0035, decision 6), and the report takes that limit and the
+/// plan from the row of the first run, not from the tool that ran the cells. A second
+/// run that is killed, stopped at its timeout or not complete breaks that guarantee and
+/// no other: it is what a reserve that lacks a bound gives when the first run had slack.
+/// So does one under a looser limit or with another plan, as a bug in `tools/matrix.py`
+/// would run it. A first run above its tight limit with no second run, or one that did
+/// not complete, is listed as not checked. The kernel's figures are run facts: one above
+/// its term of the reserve breaks nothing.
 #[test]
-fn the_kernels_memory_is_checked_against_each_term_of_the_reserve() {
-    let broken = |change: &dyn Fn(&mut Value)| {
+fn a_cold_cell_of_the_planners_choice_runs_under_its_peak_plus_its_reserve() {
+    const TIGHT: &str = "runs under its peak plus its reserve";
+    let rows = |first: &dyn Fn(&mut Value), second: Option<&dyn Fn(&mut Value)>| {
         let mut rows = good_rows();
-        rows[3] = kernel_row();
-        change(&mut rows[3]);
-        guarantees(&rows, &[])
+        rows[3] = cold_row();
+        first(&mut rows[3]);
+        if let Some(second) = second {
+            let mut tight = tight_row();
+            second(&mut tight);
+            rows.push(tight);
+        }
+        rows
+    };
+    let names = |rows: &[Value]| {
+        guarantees(rows, &[])
             .into_iter()
             .map(|b| b.guarantee)
             .collect::<Vec<_>>()
     };
-    let (checked, _) = verdict(&[kernel_row()], &[]);
-    assert_eq!(checked["the page tables within their term"], 1);
-    assert_eq!(broken(&|_| {}), Vec::<&str>::new());
-    // The page tables added: 1 MiB sampled less 100 KiB at the start, within 1 MiB and
-    // 96 KiB; 1 MiB + 100 KiB at the end of the run is not.
-    let tables = (1 << 20) + (64 << 10) + 2 * (16 << 10);
+    let broken = |second: &dyn Fn(&mut Value)| names(&rows(&|_| {}, Some(second)));
+    let pair = rows(&|_| {}, Some(&|_| {}));
+    assert_eq!(names(&pair), Vec::<&str>::new());
+    let (checked, _) = verdict(&pair, &[]);
+    assert_eq!(checked[TIGHT], 1);
+    assert_eq!(checked["no OOM"], 5);
+    assert_eq!(checked["runs or refuses"], 5);
+    assert_eq!(unchecked(&pair), Vec::<String>::new());
+
+    assert_eq!(broken(&|r| r["process"]["oom_kills"] = json!(1)), [TIGHT]);
+    assert_eq!(broken(&|r| r["cell"]["status"] = json!("refused")), [TIGHT]);
+    // A process that ended without a record, as one that failed to allocate does.
     assert_eq!(
-        broken(&|r| r["process"]["pagetables_peak_bytes"] = json!(tables + (100 << 10))),
+        broken(&|r| {
+            r["cell"] = Value::Null;
+            r["process"]["exit_code"] = json!(1);
+        }),
+        [TIGHT]
+    );
+    // Stopped at its timeout: it did not complete under the tight limit.
+    assert_eq!(
+        broken(&|r| {
+            r["cell"] = Value::Null;
+            r["process"]["timed_out"] = json!(true);
+        }),
+        [TIGHT]
+    );
+    assert_eq!(
+        broken(&|r| r["cell"]["hash"] = json!("other")),
+        ["the same bits"]
+    );
+    assert_eq!(
+        broken(&|r| {
+            r["process"]["pagetables_peak_bytes"] = json!(30 << 20);
+            r["process"]["slab_reclaimable_peak_bytes"] = json!(30 << 20);
+            r["process"]["kernel_peak_bytes"] = json!(70 << 20);
+        }),
         Vec::<&str>::new()
     );
+    // The limit is the first run's peak plus its reserve, a page at the most above: not
+    // twice the reserve, and not the first run's limit.
     assert_eq!(
-        broken(&|r| r["cell"]["kernel"]["end"]["pagetables"] = json!(tables + (100 << 10) + 1)),
-        ["the page tables within their term"]
-    );
-    // Without a reading at its start (a build), the figure is whole.
-    assert_eq!(
-        broken(&|r| {
-            r["cell"]["kernel"] = Value::Null;
-            r["process"]["pagetables_peak_bytes"] = json!(tables + 1);
-        }),
-        ["the page tables within their term"]
+        broken(&|r| r["process"]["limit_bytes"] = json!(180 << 20)),
+        [TIGHT]
     );
     assert_eq!(
-        broken(
-            &|r| r["cell"]["kernel"]["end"]["slab_reclaimable"] = json!((2 << 20) + (42 << 10) + 1)
-        ),
-        ["the page cache's index within its term"]
+        broken(&|r| r["process"]["limit_bytes"] = json!(200 << 20)),
+        [TIGHT]
     );
     assert_eq!(
-        broken(&|r| r["process"]["kernel_peak_bytes"] = json!((40 << 20) + 1)),
-        ["the kernel's memory within the reserve"]
+        broken(&|r| r["process"]["limit_bytes"] = json!((150 << 20) + 1)),
+        [TIGHT]
     );
-    // The index's term taken out of the reserve: 2 MiB of index the run added fail while
-    // the kernel's memory, 3 MiB, is far within the reserve.
-    assert_eq!(
-        broken(&|r| {
-            r["cell"]["reserve"]["index_bytes"] = json!(0);
-            r["cell"]["reserve"]["bytes"] = json!(38 << 20);
-        }),
-        ["the page cache's index within its term"]
-    );
-    assert_eq!(
-        broken(&|r| r["cell"]["reserve"]["page_tables_bytes"] = json!(0)),
-        ["the page tables within their term"]
-    );
-    // A cell that the budget does not bound, or with no kernel figures (not Linux), is
-    // not checked.
-    for change in [
-        &(|r: &mut Value| r["matrix"]["budget_bound"] = json!(false)) as &dyn Fn(&mut Value),
-        &|r: &mut Value| r["process"]["kernel_peak_bytes"] = Value::Null,
+    // The peak is the ledger's where the sampled anonymous peak is below it: with a
+    // ledger's peak of 90 MiB the tight limit is 140 MiB, and 150 MiB is above it.
+    let lower = |r: &mut Value| r["cell"]["ledger_peak_bytes"] = json!(90 << 20);
+    assert_eq!(names(&rows(&lower, Some(&|_| {}))), [TIGHT]);
+    // A limit is set in whole pages.
+    let paged = |r: &mut Value| {
+        r["cell"]["system"] = json!({"page_bytes": 4096});
+        r["cell"]["ledger_peak_bytes"] = json!((110 << 20) - 1);
+    };
+    assert_eq!(names(&rows(&paged, Some(&paged))), Vec::<&str>::new());
+    // The plan of the second run is the first run's.
+    for (key, other) in [
+        ("regime", json!("mapped")),
+        ("threads", json!(1)),
+        ("read_mode", json!("buffered")),
+        ("estimated_peak_bytes", json!(189 << 20)),
     ] {
-        let mut r = kernel_row();
-        r["cell"]["reserve"]["index_bytes"] = json!(0);
-        change(&mut r);
-        assert!(
-            !verdict(&[r], &[])
-                .0
-                .contains_key("the page tables within their term")
+        assert_eq!(
+            broken(&|r| r["cell"][key] = other.clone()),
+            [TIGHT],
+            "{key}"
         );
     }
-    assert!(text(&[kernel_row()], &[], &Matrix::default()).contains("| 40 MiB (1 MiB, 2 MiB) |"));
+    // A second run with no first run gives no limit to check it against.
+    assert_eq!(names(&[tight_row()]), [TIGHT]);
+
+    // A first run under more than its tight limit checks nothing by itself: with no
+    // second run the cell is listed, and so is one whose first run did not complete.
+    let alone = rows(&|_| {}, None);
+    assert_eq!(names(&alone), Vec::<&str>::new());
+    assert!(!verdict(&alone, &[]).0.contains_key(TIGHT));
+    assert_eq!(unchecked(&alone).len(), 1, "{:?}", unchecked(&alone));
+    let report = text(&alone, &[], &Matrix::default());
+    assert!(
+        report.contains("1 cold cells of the planner's choice were not checked")
+            && report.contains("- not checked under its tight limit: m1 host g pagerank")
+            && report.contains("above its peak plus its reserve, 150 MiB, and has no second run"),
+        "{report}"
+    );
+    let late = rows(
+        &|r| {
+            r["cell"] = Value::Null;
+            r["process"]["timed_out"] = json!(true);
+        },
+        None,
+    );
+    assert_eq!(unchecked(&late).len(), 1);
+    // A first run under no more than its tight limit is its own tight run.
+    let within = rows(&|r| r["process"]["limit_bytes"] = json!(150 << 20), None);
+    assert_eq!(verdict(&within, &[]).0[TIGHT], 1);
+    assert_eq!(unchecked(&within), Vec::<String>::new());
+    // A warm cell, a later round and a build are not checked under a tight limit.
+    for (at, value) in [("cold", json!(false)), ("op", json!("build"))] {
+        let other = rows(&|r| r["matrix"][at] = value.clone(), None);
+        assert_eq!(unchecked(&other), Vec::<String>::new(), "{at}");
+    }
+    assert_eq!(
+        unchecked(&rows(&|r| r["round"] = json!(2), None)),
+        Vec::<String>::new()
+    );
+
+    let killed = rows(&|_| {}, Some(&|r| r["process"]["oom_kills"] = json!(1)));
+    let report = text(&killed, &[], &Matrix::default());
+    assert!(
+        report.contains("tight: killed for memory under a limit of 150 MiB"),
+        "{report}"
+    );
+    assert!(
+        report.contains("| tight | - | oom | streamed | 2 | 200 MiB | 150 MiB |"),
+        "{report}"
+    );
+    assert!(
+        report.contains("| 3 MiB (1 MiB, 2 MiB) | 40 MiB (1 MiB, 2 MiB) |"),
+        "{report}"
+    );
 }
 
 /// A build's refusal exits with the command line's status for it and names the least it
@@ -752,7 +879,8 @@ fn the_report_names_the_row_of_p21_that_each_system_belongs_to() {
     let matrix =
         Matrix::parse(&std::fs::read_to_string(path).expect("matrix.toml")).expect("parsed");
     let row = |change: &dyn Fn(&mut Value)| {
-        let mut r = kernel_row();
+        let mut r = good_rows()[3].clone();
+        r["machine"]["os"] = json!("linux");
         r["machine"]["arch"] = json!("x86_64");
         r["cell"]["system"] = json!({"kernel": "6.12.116+deb13-amd64", "page_bytes": 4096,
             "data_fs": "ext4", "scratch_fs": null, "cgroup": 2, "limit_bytes": 200, "alone": true});
@@ -972,6 +1100,7 @@ fn a_cold_cell_starts_every_run_with_the_file_out_of_the_page_cache() {
                 read,
                 read_rate,
                 cold,
+                plan_limit: None,
                 repetitions: 3,
             })
             .expect("cell")

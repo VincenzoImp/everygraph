@@ -198,20 +198,8 @@ impl Input {
         everygraph_core::ledger_within(budget, op.threads().get(), self.files(op))
     }
 
-    /// The reserve of `op` (`docs/ux-contract.md` P-21): what `budget` leaves beside its
-    /// ledger, or with no budget the reserve of a ledger of `ledger` bytes; both with the
-    /// graph file mapped.
-    #[must_use]
-    pub fn reserve(&self, budget: Option<u64>, ledger: u64, op: Op) -> u64 {
-        budget.map_or_else(
-            || everygraph_core::reserve(op.threads().get(), self.files(op), ledger),
-            |b| b - self.ledger_within(b, op),
-        )
-    }
-
     /// The graph file that `op` reads through its map.
-    #[must_use]
-    pub fn files(&self, op: Op) -> FileBytes {
+    fn files(&self, op: Op) -> FileBytes {
         FileBytes::mapped(self.graph_of(op).map.len())
     }
 

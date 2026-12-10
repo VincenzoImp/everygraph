@@ -478,8 +478,7 @@ fn flat(path: &Path) -> BTreeMap<String, u64> {
 
 /// The figures of `memory.stat` of the control group at `group`, the counts the kernel
 /// keeps per processor added; none when it cannot be read.
-#[must_use]
-pub fn stat(group: &Path) -> BTreeMap<String, u64> {
+fn stat(group: &Path) -> BTreeMap<String, u64> {
     // A read of `cpu.stat` makes the kernel add them: else `memory.stat` lags by up to 64
     // pages a processor (`memcg_vmstats_needs_flush` in `mm/memcontrol.c`).
     let _ = read(&group.join("cpu.stat"));

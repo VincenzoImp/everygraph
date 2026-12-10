@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! The terms of the reserve that each figure of the kernel's memory of a cell is checked
-//! against (ADR 0035, decision 6). What the cell ran on and what the kernel held for it
-//! are `everygraph_host::system_json` and `everygraph_host::kernel_json`.
+//! The reserve of a cell's plan and its terms, as the cell records them: the hard limit
+//! of its tight-limit run is its peak plus this reserve, and the terms are run facts
+//! beside the kernel's figures (ADR 0035, decision 6). What the cell ran on and what the
+//! kernel held for it are `everygraph_host::system_json` and
+//! `everygraph_host::kernel_json`.
 
-use everygraph_core::{FileBytes, ledger_within, reserve};
+use everygraph_core::{FileBytes, reserve};
 use serde_json::{Value, json};
 
 /// A reserve of `bytes` (`docs/ux-contract.md` P-21) on `threads` threads that hold
-/// `files` through the system, and the part of it that each figure of the kernel is
-/// checked against: the page tables their term, the page cache's index its term, the
-/// kernel's memory the whole. The terms are taken from `everygraph_core::reserve` itself,
-/// so that a term taken out of it is a term of 0 here.
-#[must_use]
-pub fn terms(threads: usize, files: FileBytes, bytes: u64) -> Value {
+/// `files` through the system, with its terms for the page tables and for the page
+/// cache's index, taken from `everygraph_core::reserve` itself.
+pub(super) fn terms(threads: usize, files: FileBytes, bytes: u64) -> Value {
     let read = FileBytes { mapped: 0, ..files };
     let index = reserve(0, read, 0) - reserve(0, FileBytes::NONE, 0);
     json!({
@@ -21,15 +20,6 @@ pub fn terms(threads: usize, files: FileBytes, bytes: u64) -> Value {
         "page_tables_bytes": bytes.saturating_sub(reserve(threads, FileBytes::NONE, 0) + index),
         "index_bytes": index,
     })
-}
-
-/// The reserve that a `budget` leaves beside its ledger on `threads` threads that map
-/// `mapped` bytes of files, with its [`terms`].
-#[must_use]
-pub fn budget_terms(budget: u64, threads: usize, mapped: u64) -> Value {
-    let files = FileBytes::mapped(mapped);
-    let ledger = ledger_within(budget, threads, files);
-    terms(threads, files, reserve(threads, files, ledger))
 }
 
 #[cfg(test)]

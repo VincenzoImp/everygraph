@@ -3,7 +3,7 @@
 - **Status:** accepted, partly validated
 - **Decision:** § 4 in [DESIGN.md](../DESIGN.md#4-decisions), row D26 (and the success criteria of § 6)
 - **Date:** 2026-11-30; the thresholds and the timing subset 2026-12-08; iterations and
-  cells at once 2026-12-08
+  cells at once 2026-12-08; the tight-limit run and the warm cells 2026-12-10 (ADR 0035)
 
 ## Context
 
@@ -76,6 +76,7 @@ Then one process per cell, each run once:
 |---|---|
 | One byte below each smallest budget, chosen and forced | The refusal comes before any work and names exactly that budget: the planner's arithmetic of the smallest budget (P-14) is exact, in every regime |
 | At each threshold | It runs, the operating system's peak within the budget, no OOM, where the budget is tightest: at a smallest budget the plan's estimate is the budget itself, and at a change the new plan's estimate is within one step of it |
+| The planner's choice at each threshold, again under a hard limit of its peak plus its plan's reserve (the tight-limit run) | What the system holds for the process is within the reserve: an estimate above what the run holds leaves slack under the budget, and under this limit there is none, so a bound that the reserve lacks is a kill (ADR 0035, decision 6) |
 | Each regime forced, once, at its own smallest budget | Each regime runs at the budget where it is tightest, also when the planner would not choose it there |
 | The regime below memory, forced, at the change into memory | The part of a run that grows with the budget (a stream's window, the freed blocks the page backend keeps) at its largest |
 | Each other thread count (threads 1), once, at the largest threshold of the default | The same bits on one thread as on many |
@@ -118,22 +119,48 @@ of regime can run the plan just below it. The report counts such cells; each sti
 checks the guarantees at that budget, each regime runs at its own smallest budget in its
 forced cell, and the change into memory runs both of its plans forced.
 
-**Every cell that checks a memory bound starts cold.** The kernel charges a page of the
-page cache, and the node of the file's index (an xarray) that holds it, to the control
-group that reads the page first. When reclaim drops the page, the node stays there with
-the page's shadow entry; `posix_fadvise(DONTNEED)` frees it. A cell whose file another
-group read first does not hold that charge, and so checks less
+**A cell that checks a memory bound on the edges it reads starts cold.** The kernel
+charges a page of the page cache, and the node of the file's index (an xarray) that holds
+it, to the control group that reads the page first. When reclaim drops the page, the node
+stays there with the page's shadow entry; `posix_fadvise(DONTNEED)` frees it. A cell
+whose file another group read first does not hold that charge, and so checks less
 than the promise: on com-friendster PageRank at its smallest budget, a cold run was
-killed and a warm one was not (pull request 846). So on Linux the cells read a private
-copy of their graph file, under the run's work directory, that no other process maps,
-made before the graph's cells and deleted after them. A cell of a `thresholds` subset,
-every cell at a grid's smallest budget and every cell on the slow drive starts cold: it
-drops the file with `posix_fadvise(DONTNEED)` before it opens it, so that it plans as a
-cold process does (the planner reads what is cached), and again before each further run
-with its map closed; each time it checks with `cachestat` or `mincore` that at most 1% of
-the file is still cached. A sweep drops the file before it plans, for the same reason.
-Its record says what was cached; the report counts a cell that did not start cold as a
-broken check. On other systems the file cannot be dropped and the row says `cold: false`.
+killed and a warm one was not (pull request 846). So on Linux such a cell reads a private
+copy of its graph file, under the run's work directory, that no other process maps,
+made before the graph's cells and deleted after them. The cold cells are the planner's
+choice at each threshold on the subset's first thread count, with its tight-limit run;
+the mapped and the streamed regime forced; a grid's cells at its smallest budget but
+the in-memory regime forced; and every cell on the slow drive. A cold cell drops the file with `posix_fadvise(DONTNEED)` before it opens it, so that it plans
+as a cold process does (the planner reads what is cached), and again before each further
+run with its map closed; each time it checks with `cachestat` or `mincore` that at most
+1% of the file is still cached. A sweep drops the file before it plans, for the same
+reason. Its record says what was cached; the report counts a cell that did not start
+cold as a broken check. On other systems the file cannot be dropped and the row says
+`cold: false`.
+
+The other cells read the graph's own file as the page cache holds it, and their rows say
+`cold: false`: a refusal reads no edges; the premise of the in-memory regime forced is
+data in memory; the other thread counts at the largest threshold check the bits, and
+the default budget its share, both above the thresholds; a grid's cells above the
+smallest budget are timed.
+
+**The tight-limit run.** A cold cell of the planner's choice runs under its budget, and
+its budget can be above what it holds: the plan's estimate counts holders at their most.
+So the cell runs a second time, at the same budget and with the same plan (its regime,
+threads and read mode forced, and planned as under the first run's limit), under a hard
+limit of its peak plus its plan's reserve: the larger of the anonymous peak of its
+control group and its ledger's peak, plus the reserve. A first run whose limit was no
+more than that is its own tight run. The limit starts from the anonymous peak: the run
+checks the kernel's memory and the file pages the kernel cannot drop against the
+reserve, and the anonymous peak against the budget checks the rest. Red or green is
+then three things: no kill, the process within its budget, and a run that completes
+under the tight limit. The report takes the limit and the plan from the first run's
+row: a second run that is killed, stopped at its timeout or not complete, under a
+looser limit or with another plan, is a broken guarantee, and a cell with no such run
+is listed as not checked. The kernel's figures of a
+cell are recorded and none is checked (ADR 0035, decision 6). A build cell has no
+second run: the command line refuses a budget above its group's limit, and the
+bisection puts the build within 1% of the least it accepts.
 
 **Iterations.** A cell of a `thresholds` subset runs PageRank for 2 iterations; a cell
 of a grid subset runs 20, the work that the runner probe timed. The guarantees do not
@@ -161,9 +188,9 @@ own limit, on its own file. A default cell runs under the whole limit, so it run
 no other cell beside it. Two cells of one graph never run at once: one's eviction would
 drop the pages the other reads, and a page one of them read first would be charged to
 its group, not to the other's, which is the check that a cold start makes (above). So a
-graph's sweep comes before its cells, each cell's eviction comes right before its own
-runs, and its copy is made once and deleted after its last cell, as with one cell at a
-time. Cells that run at once share the cores, the drive and the memory bus: their times
+graph's sweep comes before its cells, each cold cell's eviction comes right before its
+own runs, and its copy is made once and deleted after its last cell, as with one cell at
+a time. Cells that run at once share the cores, the drive and the memory bus: their times
 compare nothing, so the report times only the rows of a run with `--jobs 1`, and a grid
 subset runs so. The report does not depend on the order in which the rows were written.
 
@@ -298,7 +325,14 @@ through the product. Above 2^27 nodes the `scale` subset has run once (explorato
   subset's files; a graph's cells run one at a time, so com-friendster and wdc-host-2012,
   about 3 hours each, set the wall time). The cells on one thread at a smallest budget
   take most of it: on com-orkut the 3 kcore cells there took 450 s of its 513 s, since a
-  cold run there reads its file again on each pass. The timing subset runs in a measurement window, never at the
+  cold run there reads its file again on each pass. With the tight-limit runs and the
+  warm cells the time is not measured. An estimate from the rows of the long-run
+  queue's run of 2026-12-09 (703 cells in 20,733 s with `--jobs 8`, every bounded cell
+  cold; the reserve of each cell computed from P-21's formula): 176 of the 218 cells of
+  the planner's choice ran under more than their peak plus their reserve and run a
+  second time; their first runs took 8,776 s of the 36,328 s of all cells, 6,978 s of
+  that k-core on the map, which reads its lists again more often beside less room; the
+  418 cells that are now warm took 14,127 s (pull request 949). The timing subset runs in a measurement window, never at the
   close (`docs/checks.md`). A process may run `--timeout` seconds, or 900 seconds for
   each GiB of its graph file when that is longer; one stopped at its timeout is an
   outcome of its own, which checks no OOM up to then and nothing else.

@@ -223,45 +223,6 @@ ingest = ["--duplicates", "collapse"]
 #   budgets_up_to  the largest budget it covers
 #   issue, cause   the issue that holds the cause, and the cause
 
-[[known]]
-guarantee = "the page cache's index within its term"
-os = "linux"
-graphs = [
-  "com-orkut", "com-friendster", "europe-osm", "usa-road-d-usa", "dblp-author-paper",
-  "rmat-20-a450", "rmat-20-a700", "path-1m", "kron-25", "forest-26", "osm-italy-2026-01",
-  "wdc-host-2012", "openalex-2026-10-08",
-]
-ops = ["build"]
-budgets_up_to = "1T"
-issue = "#851"
-cause = "A build's reserve counts none of the files it reads and writes (ADR 0035): the index of its input, its scratch and its output has no term"
-
-[[known]]
-guarantee = "the page tables within their term"
-os = "linux"
-graphs = [
-  "com-orkut", "com-friendster", "europe-osm", "usa-road-d-usa", "dblp-author-paper",
-  "rmat-20-a450", "rmat-20-a700", "path-1m", "kron-25", "forest-26", "osm-italy-2026-01",
-  "wdc-host-2012", "openalex-2026-10-08",
-]
-ops = ["build"]
-budgets_up_to = "1T"
-issue = "#851"
-cause = "A build's reserve counts none of its files: the kept identifier dictionary it maps has no page tables in it (dblp-author-paper, PR #915); and the command line records no figure at its start, so the process's own tables count"
-
-[[known]]
-guarantee = "the kernel's memory within the reserve"
-os = "linux"
-graphs = [
-  "com-orkut", "com-friendster", "europe-osm", "usa-road-d-usa", "dblp-author-paper",
-  "rmat-20-a450", "rmat-20-a700", "path-1m", "kron-25", "forest-26", "osm-italy-2026-01",
-  "wdc-host-2012", "openalex-2026-10-08",
-]
-ops = ["build"]
-budgets_up_to = "1T"
-issue = "#851"
-cause = "A build's reserve counts none of its files: com-friendster held 200.7 MB of kernel memory against a reserve of about 33 MB (the review of PR #846)"
-
 # The rows of the table of docs/ux-contract.md P-21 (ADR 0035, decision 8), in its order.
 # `everygraph-bench matrix report --matrix bench/matrix.toml` names, for each machine's
 # cells, the first row whose fields all hold the system they ran on (the cell's `system`

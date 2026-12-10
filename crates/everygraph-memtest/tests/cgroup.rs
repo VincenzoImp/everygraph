@@ -23,8 +23,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use everygraph_core::{AlignedBuf, ByteSource as _, FileBytes, ReadMode, ReadModes as _, reserve};
-use everygraph_io::{FileRange, MmapSource};
+use everygraph_core::{FileBytes, reserve};
 use everygraph_memtest::cgroup::{self, Record};
 use everygraph_memtest::graphs::{FAMILIES, Recipe};
 use everygraph_memtest::ops::{DIRECTED_INGESTS, Input, Op, WIDE_INGEST, known, ops};
@@ -81,55 +80,6 @@ fn online_cpus() -> u64 {
             ends.next().unwrap_or(first) - first + 1
         })
         .sum()
-}
-
-/// What the kernel may hold for a run beyond the page tables' term of the reserve, which
-/// the reserve's fixed part holds: the tables of the code and data that the run touches
-/// first and the top tables of its maps. The same slack as the validation matrix's
-/// (`everygraph-bench`, `matrix::report`).
-const TABLES_SLACK: u64 = 64 << 10;
-/// The page tables of a thread's stack and heap, which its part of the reserve holds.
-const THREAD_TABLES: u64 = 16 << 10;
-/// What the kernel may hold beyond the index's term in its reclaimable slab: the inodes
-/// and directory entries of the files the run opens.
-const SLAB_SLACK: u64 = 32 << 10;
-
-/// The kernel's memory of a run within the part of its reserve that holds it (ADR 0035,
-/// decision 6; `docs/ux-contract.md` P-21): the page tables and the reclaimable slab
-/// that the run added, each within its term of the reserve and its slack, and the
-/// kernel's memory whole within the whole reserve. The terms are taken from
-/// `everygraph_core::reserve` itself: a term taken out of it is a term of 0 here.
-/// Returns what passes its part.
-///
-/// A known finding: a build's reserve counts none of the files it writes, so the index
-/// of its scratch and its output has no term (#851): about 2 MB for the dictionary of
-/// 2^21 nodes at a budget of 26 MB. Its slab is not checked until #851 adds the term.
-fn kernel_beyond_reserve(op: Op, input: &Input, budget: Option<u64>, r: &Record) -> Vec<String> {
-    let writes = matches!(op, Op::Ingest { .. } | Op::Dictionary | Op::Compact);
-    let threads = op.threads();
-    let whole = input.reserve(budget, r.ledger_peak, op);
-    let cached = input.files(op).cached;
-    let index = reserve(0, FileBytes { mapped: 0, cached }, 0) - reserve(0, FileBytes::NONE, 0);
-    let tables = whole - reserve(threads.get(), FileBytes::NONE, 0) - index;
-    [
-        (
-            "page tables",
-            r.pagetables_peak.saturating_sub(r.pagetables_before),
-            tables + TABLES_SLACK + threads.get() as u64 * THREAD_TABLES,
-        ),
-        (
-            "reclaimable slab (the page cache's index)",
-            r.slab_reclaimable_peak
-                .saturating_sub(r.slab_reclaimable_before),
-            index + SLAB_SLACK,
-        ),
-        ("kernel memory", r.kernel_peak, whole),
-    ]
-    .into_iter()
-    .filter(|(what, _, _)| !(writes && what.starts_with("reclaimable slab")))
-    .filter(|(_, held, allowed)| held > allowed)
-    .map(|(what, held, allowed)| format!("{what}: {held} bytes, {allowed} allowed"))
-    .collect()
 }
 
 /// The scope of an unlimited run.
@@ -214,13 +164,12 @@ fn matrix(
         // pages"; `docs/ux-contract.md` P-21).
         let uncounted =
             budget.is_some() && r.uncounted_peak > uncounted_allowed(op.threads().get());
-        let kernel = kernel_beyond_reserve(op, input, budget, &r);
         let failure = if let Some(output) = output {
             Some(output)
         } else if !r.measured() {
             Some(format!("{} at {budget:?}: not measured: {r:?}", op.name()))
-        } else if !clean || r.oom_kill > 0 || gap || untracked || uncounted || !kernel.is_empty() {
-            Some(format!("{} at {budget:?}: {kernel:?} {r:?}", op.name()))
+        } else if !clean || r.oom_kill > 0 || gap || untracked || uncounted {
+            Some(format!("{} at {budget:?}: {r:?}", op.name()))
         } else {
             None
         };
@@ -324,172 +273,6 @@ fn a_dictionary_at_one_worker_of_a_large_input_stays_within_its_budget() {
         let outcomes: Vec<&str> = outcomes.iter().map(|(_, outcome)| &**outcome).collect();
         assert_eq!(outcomes, ["done", "refused", "refused", "refused"]);
     }
-}
-
-/// The test below, which the parent starts again in a scope.
-const COLD: &str = "a_file_read_cold_holds_kernel_memory_within_the_reserve_of_its_read_mode";
-/// The file the child reads; set in the child.
-const COLD_FILE: &str = "EVERYGRAPH_MEMTEST_COLD_FILE";
-/// The file: large enough that an index term 1.4 % too small (a node counted at 584
-/// bytes, not 592) is 56 kB short, more than [`COLD_SLACK`].
-const COLD_BYTES: u64 = 2 << 30;
-/// Twice the file, so that the group keeps every page it reads and the kernel frees no
-/// node: the whole index is measured. (Of a dropped page the node stays, until such
-/// nodes are many against the group's memory.)
-const COLD_SCOPE: u64 = 2 * COLD_BYTES;
-/// Maps of the file, each read whole: the page tables are held for each map, so 8 GiB
-/// are mapped and a term without the upper levels of the tables is 32 KiB short.
-const COLD_MAPS: usize = 4;
-/// What the kernel may hold for a read beyond each term of the reserve: the top
-/// tables of the maps, a whole page each (one or two here), a page of tables for what
-/// the reader itself touches, and the file's inode and mapping.
-const COLD_SLACK: u64 = 16 << 10;
-/// The buffer of a positional read: its page tables are a page, within [`COLD_SLACK`].
-const COLD_BUFFER: usize = 1 << 20;
-
-/// The memory the kernel holds for a file that a process reads is within the terms of
-/// the reserve for the way it is read (`docs/ux-contract.md` P-21), each on its own:
-/// none for a direct read; the page cache's index of its pages for a buffered read; the
-/// page tables of its maps, every level of them, for a read through its maps, and no
-/// second index. The file is
-/// not in the page cache before, so the reader's group is charged for the whole index,
-/// as a run is on a graph that no process read before. The source of truth is the
-/// group's `memory.stat`: `pagetables` and `slab_reclaimable`. A run was killed at
-/// the smallest budget its plan named while the reserve had no term for the index
-/// (`docs/FINDINGS.md`, "Memory and native I/O").
-#[test]
-fn a_file_read_cold_holds_kernel_memory_within_the_reserve_of_its_read_mode() {
-    if let Some(path) = std::env::var_os(COLD_FILE) {
-        read_cold(Path::new(&path));
-        return;
-    }
-    if !cgroup::required() {
-        return;
-    }
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("everygraph-memtest-cold-{}", std::process::id()));
-    let mut file = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .expect("a file");
-    let piece = vec![b'c'; 1 << 20];
-    for _ in 0..COLD_BYTES >> 20 {
-        file.write_all(&piece).expect("a write");
-    }
-    // Written pages are dropped only once they are on the drive.
-    file.sync_all().expect("a sync");
-    rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed).expect("the advice");
-    let cached = FileRange::new(&file, 0..COLD_BYTES)
-        .expect("the file")
-        .cached_bytes();
-    let out = cgroup::scoped(
-        COLD,
-        COLD_SCOPE,
-        &[(COLD_FILE, path.to_str().expect("a path in UTF-8"))],
-    );
-    let _ = std::fs::remove_file(&path);
-    assert!(
-        cached.is_none_or(|bytes| bytes == 0),
-        "{cached:?} bytes of the file stayed in the page cache: the read was not cold"
-    );
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(out.status.success(), "the child failed: {text}");
-    for line in text.lines().filter(|l| l.starts_with("cold:")) {
-        eprintln!("{line}");
-    }
-}
-
-/// In the scope: reads the file at `path` whole by direct reads, by buffered reads and
-/// through [`COLD_MAPS`] maps, in that order, and after each checks the kernel memory
-/// the group gained against the two terms of the reserve for what that read holds
-/// ([`FileBytes`]). A direct read leaves the file out of the page cache, so the buffered
-/// read after it is cold and is charged the index. The file has one index, so the maps
-/// after it add their page tables and the index of the pages they read again, which the
-/// system may have dropped from the cache under pressure from outside the group (a hosted
-/// runner): the maps are checked with the buffered read, as one run that read the file
-/// both ways.
-fn read_cold(path: &Path) {
-    let group = everygraph_io::own_group().expect("a cgroup v2 membership");
-    let held = || {
-        let stat = cgroup::stat(&group);
-        ["pagetables", "slab_reclaimable"].map(|key| stat[key])
-    };
-    let none = reserve(1, FileBytes::NONE, 0);
-    let within = |read: &str, files: FileBytes, before: [u64; 2], after: [u64; 2]| {
-        let tables = reserve(1, FileBytes { cached: 0, ..files }, 0) - none;
-        let index = reserve(1, FileBytes { mapped: 0, ..files }, 0) - none;
-        let [held_tables, held_index] = [0, 1].map(|i| after[i].saturating_sub(before[i]));
-        eprintln!(
-            "cold: {read} of {COLD_BYTES} bytes under MemoryMax={COLD_SCOPE}: page tables \
-             {held_tables} bytes, {tables} in the reserve; slab {held_index} bytes, {index} \
-             in the reserve for the index"
-        );
-        assert!(
-            held_tables <= tables + COLD_SLACK,
-            "the kernel holds {held_tables} bytes of page tables for {read}; the reserve \
-             counts {tables}"
-        );
-        assert!(
-            held_index <= index + COLD_SLACK,
-            "the kernel holds {held_index} bytes of slab for {read}; the reserve counts \
-             {index} for the index"
-        );
-    };
-    let file = std::fs::File::open(path).expect("the file");
-    let part = FileRange::new(&file, 0..COLD_BYTES).expect("the file");
-    let mut buffer = AlignedBuf::try_zeroed(COLD_BUFFER).expect("a buffer");
-    let mut buffered = held();
-    for (mode, cached) in [(ReadMode::Direct, 0), (ReadMode::Buffered, COLD_BYTES)] {
-        let before = held();
-        buffered = before;
-        let (stream, read) = part.stream(mode);
-        assert_eq!(read, mode, "{:?}", part.direct());
-        for at in (0..COLD_BYTES).step_by(COLD_BUFFER) {
-            stream
-                .read_at(at, buffer.as_mut_slice())
-                .expect("a read of the file");
-            assert_eq!(buffer.as_slice()[0], b'c');
-        }
-        // A direct read caches nothing. A buffered read caches what it read, less the
-        // pages the system dropped since under pressure from outside the group (a
-        // hosted runner): the reserve counts the index of what was read either way.
-        let kept = part.cached_bytes().expect("the page cache's count");
-        if mode == ReadMode::Direct {
-            assert_eq!(kept, 0, "bytes cached after the direct read");
-        }
-        eprintln!("cold: {kept} of {cached} bytes read by the {mode} read stayed cached");
-        let files = FileBytes { mapped: 0, cached };
-        within(&format!("a {mode} read"), files, before, held());
-    }
-    let maps: Vec<MmapSource> = (0..COLD_MAPS)
-        .map(|_| MmapSource::open(path).expect("the file"))
-        .collect();
-    for map in &maps {
-        let touched: u64 = map
-            .as_slice()
-            .expect("a whole-file map")
-            .chunks(4 << 10)
-            .map(|page| u64::from(page[0]))
-            .sum();
-        assert_eq!(touched, u64::from(b'c') * (COLD_BYTES >> 12));
-    }
-    // Each map holds its page tables; the file keeps one index.
-    let files = FileBytes {
-        mapped: COLD_BYTES * COLD_MAPS as u64,
-        cached: COLD_BYTES,
-    };
-    within(
-        &format!("a buffered read and {COLD_MAPS} maps"),
-        files,
-        buffered,
-        held(),
-    );
 }
 
 /// The nightly matrix: larger graphs of four families, budgets across each operation's

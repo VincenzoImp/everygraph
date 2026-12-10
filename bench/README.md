@@ -525,7 +525,8 @@ each graph, operation, thread cap and machine shape of the subset:
 2. A `thresholds` subset (`validation`) runs one process per cell, each once: one byte
    below each smallest budget (a refusal that must name it), at each threshold (a run),
    each other thread count once at the largest threshold of the first, and a
-   default-budget cell (step 4). Nothing is timed. A cell above the run's `--limit` is
+   default-budget cell (step 4). On Linux a cell of the planner's choice at a threshold
+   then runs under its tight limit ("The tight-limit run" below). Nothing is timed. A cell above the run's `--limit` is
    written as a `skipped` row, which the report counts. PageRank runs 2 iterations
    (`matrix cell --iterations 2`): a complete run, every stage and the result kept and
    hashed, whose memory is the same as at 20 iterations, since PageRank's holders do not
@@ -540,7 +541,8 @@ each graph, operation, thread cap and machine shape of the subset:
    it. Each run is a process of its own; the cell plans and
    runs the operation as the Python package does, with `repetitions` runs in the process,
    each timed and hashed (SHA-256 of the result columns). It never serves or keeps a
-   stored result. The cells at the smallest budget start cold (below).
+   stored result. The cells at the smallest budget start cold, and the planner's choice
+   there runs once under its tight limit (below).
 4. A default-budget cell: the planner's default budget, while another process holds the
    subset's `default` share of the limit.
 5. The operation `build` (in `validation`, first in each graph's lane) builds the graph
@@ -553,13 +555,16 @@ each graph, operation, thread cap and machine shape of the subset:
    from the least its plan names at a budget of one byte (`--dry-run`), a refused run
    moves the budget to the least it names or to twice the budget, a run that completes
    moves it down, until the two are 1% apart; then each other thread count runs once at
-   that budget. Each run is a row. A graph that the run cannot build says why
+   that budget. Each run is a row; a build has no tight-limit run (below). A graph that
+   the run cannot build says why
    (`unbuilt`: BVGraph files, a `tar.zst` archive, a file with no header line) in a
    `skipped` row.
 
 **One cell** (`--cell "NAME"`): the cell named as the report names it (`[MACHINE] SHAPE
-GRAPH OP t=THREADS READ BUDGET [ROLE]`) runs alone, cold, on its graph's private copy, and
-the report follows: a finding is reproduced without the graph's whole subset.
+GRAPH OP t=THREADS READ BUDGET [ROLE]`) runs alone, cold on its graph's private copy
+unless its role is the in-memory regime forced, and the report follows: a finding is
+reproduced without the graph's whole subset. The role `tight` names the cell of the
+planner's choice, which runs with its tight-limit run.
 
 **Cells at once** (`--jobs N`, 1 by default). A run is a set of lanes, one per graph and
 machine shape: its private copy (below), its sweeps and its cells, one process at a time
@@ -572,22 +577,24 @@ processes compete for memory, and each runs as it would alone: in its own scope,
 its own limit, on its own file. `--limit` is by default the memory the machine has free
 at the start less a sixteenth of it (at least 1 GiB), the reserve of this tool, the
 sweeps (one at a time, about a second each, at most 0.5 GiB on the largest graphs of
-`validation`) and the system. Two cells of one file never run at once: one's eviction
+`validation`) and the system. Two cold cells of one file never run at once: one's eviction
 would drop the pages the other reads, and a page one of them read first would be charged
 to its group, not to the other's. Rows are written as cells end, in any order; the
 report sorts them. Cells that run at once share the cores, the drive and the memory bus,
 so their times compare nothing: a grid subset (timed) runs with `--jobs 1`, and the
 report times only rows of a run with `--jobs 1`. Each row records `jobs`.
 
-**Cold cells.** On Linux every process of a graph reads a private copy of its `.eg` file,
-made under `--work` before the graph's sweep and deleted after its last cell: one copy
-per running lane, each as large as its graph's file (11 GB for com-friendster). A run locks `--work`,
+**Cold cells.** On Linux each graph has a private copy of its `.eg` file, made under
+`--work` before the graph's sweep and deleted after its last cell: one copy per running
+lane, each as large as its graph's file (11 GB for com-friendster). A run locks `--work`,
 removes the copies a stopped run left there, and removes its own copy also when it is
 stopped by `SIGTERM` or `SIGHUP`; a copy that cannot be made is a `skipped` row. A sweep
-drops the copy from the page cache before it plans. A cell that checks a memory bound
-starts cold (`matrix cell --cold`): every cell of a `thresholds` subset, every cell at a
-grid's smallest budget and every cell on the slow drive. The cell drops the file from the
-page cache with `posix_fadvise(DONTNEED)` before it opens it, so that it plans as a cold
+drops the copy from the page cache before it plans. A cell that checks a memory bound on
+the edges it reads starts cold on the copy (`matrix cell --cold`): the planner's choice
+at each threshold of a `thresholds` subset on its first thread count and its tight-limit run, the mapped and the
+streamed regime forced there, every cell at a grid's smallest budget but the in-memory
+regime forced, and every cell on the slow drive. The cell drops the file from the page
+cache with `posix_fadvise(DONTNEED)` before it opens it, so that it plans as a cold
 process does (the planner reads what is cached), and again before each further run with
 its map closed; each time it records how much of the file the system still counts as
 cached (`cachestat`, or `mincore` before Linux 6.5). So the cell's control group reads
@@ -596,8 +603,33 @@ file is charged to the group that reads a page first (ADR 0030). The copy is pri
 because a page that another process maps is not dropped. The report counts a cold cell
 whose runs did not each start with at most 1% of the file cached as a broken check. A
 cell killed for memory prints no record; the end of its stderr in the row says how cold
-it started. Elsewhere the files are not copied and the rows say `cold: false`. A grid
-subset's cells above the smallest budget stay warm, for timing.
+it started.
+
+**Warm cells.** The other cells read the graph's own file under `--data` as the page
+cache holds it, and their rows say `cold: false`: a refusal, which reads no edges; the
+in-memory regime forced, whose premise is data in memory; the other thread counts at the
+largest threshold and the default-budget cell, which run above the thresholds; a grid's
+cells above the smallest budget, for timing. Where the system cannot drop a file (not
+Linux) every cell is warm and no file is copied.
+
+**The tight-limit run** (ADR 0035, decision 6). A cell runs under `MemoryMax` = its
+budget, and its budget can be above what it holds: a plan's estimate counts its holders
+at their most. So on Linux, under scopes, a cold cell of the planner's choice that ran
+gets its tight limit: its peak (the larger of the anonymous peak its parent sampled and
+its ledger's own peak, since a short run ends between two samples) plus the reserve of
+its plan, rounded up to a page. When its limit was above that, the
+cell runs a second time (role `tight`) at the same budget under `MemoryMax` = the tight
+limit, with the plan of its first run: `matrix cell --plan-limit` plans as under the
+first run's limit, and the regime, the threads and the read mode of the first run are
+forced, since at a change of regime a second process can choose the other plan. Under
+that limit what the system holds for the process beyond the reserve has no room, and the
+kernel kills the run: a bound that the reserve lacks is a kill, whatever kernel
+structure it is. The limit starts from the anonymous peak, so the run checks the
+kernel's memory and the file pages the kernel cannot drop; the anonymous peak against
+the budget checks the rest. The report computes the tight limit again from the first
+run's row and does not trust this tool for it. In a grid subset the first round's cell at the smallest budget has the
+tight run. A build cell has none: the command line refuses a budget above the limit of
+its group (P-16), and the bisection puts its budget within 1% of the least it accepts.
 
 **Machine shapes.** `host` is the machine as it is; `laptop` caps the threads and the
 budgets and, on Linux, sets `CPUQuota`; `slow-drive` reads a streamed plan's data part
@@ -629,11 +661,13 @@ they share one scope on Linux. The cell adds the ledger's peak, the plan's estim
 `cell.process`, the peak it read of itself at its end (`everygraph_io::process_peak`:
 `VmHWM` on Linux, `task_info` on macOS, `PeakPagefileUsage` on Windows) and on Linux its
 page tables (`VmPTE`); and on Linux the same three figures of its own control group at its
-start and at the end of its run, its maps still open (`cell.kernel`), the terms of its
-plan's reserve (`cell.reserve`: the reserve, its page tables' term and its index's term,
-taken from `everygraph_core::reserve`) and the system it ran on (`cell.system`: the
+start and at the end of its run, its maps still open (`cell.kernel`), the reserve of its
+plan (`cell.reserve`: the reserve, its page tables' term and its index's term, taken from
+`everygraph_core::reserve`) and the system it ran on (`cell.system`: the
 kernel's release, the file systems of its data and scratch, the page size, the cgroup
-version, the hard limit on its group, and whether it is alone there). The report checks against the budget the part of the peak that
+version, the hard limit on its group, and whether it is alone there). The kernel's
+figures and the reserve's terms are run facts, for the reader of a failed run: the
+report checks none against another. The report checks against the budget the part of the peak that
 the budget covers (ADR 0030, "What the budget bounds"): the anonymous peak on Linux, the
 peak footprint on macOS, the peak commit charge on Windows; else the parent's peak, and
 the cell's own where the parent measured none.
@@ -645,7 +679,7 @@ the shape), `matrix` (subset and its kind, shape, graph, family, operation, Page
 iterations, the run's `jobs`, thread cap, read mode, budget, whether the budget bounds the process, whether the cell is cold; in a `thresholds` subset the
 threshold's name and bytes, what the cell must do there, `refused` or `runs`, and the
 plan the sweep found there), `role` (`chosen`, `forced:<regime>`,
-`default`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
+`default`, `tight`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
 regime, threads and budget, the status and refusal, the hash, the times, the ledger's
 peak, the bytes read and their rate, in a cold cell what was cached after each
 eviction, and the kernel's figures, the reserve's terms and the system above; a build's
@@ -655,8 +689,8 @@ row holds what `tools/matrix.py` read of the command line's document) and `proce
 broken outside the known list; `tools/matrix.py` passes that status on only with
 `--check`) reads rows of one machine or of several and prints:
 
-- every cell with its status, regime, threads, budget, estimate, ledger peak, process
-  peak, the kernel's peaks, its plan's reserve and terms, and bytes read;
+- every cell with its status, regime, threads, budget, hard limit, estimate, ledger
+  peak, process peak, the kernel's peaks, its plan's reserve and terms, and bytes read;
 - the guarantees, each with the number of times it was checked, then the broken ones:
   an OOM; an exit that is neither a result nor a refusal, or a signal; a refusal whose
   smallest budget did not then run; a cell one byte below a threshold that was not
@@ -664,15 +698,14 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   one graph, operation and iteration count, across budgets, thread counts, regimes, read modes and
   machines; a sweep that is not monotone, or a view whose estimate needs more than its
   parent's; an anonymous (or, where only that is known, total) peak above the budget;
-  a cold cell with more than 1% of its file cached after an eviction; on Linux, under a
-  budget, the kernel's memory of the cell's group beyond its part of the plan's reserve
-  (ADR 0035, decision 6): the page tables that the run added to its start beyond their
-  term and 64 KiB and 16 KiB a thread, its reclaimable slab beyond the index's term and
-  32 KiB, the kernel's memory whole beyond the reserve (a build's command line records
-  no start: its figures are whole). The slack is what the reserve's fixed part holds of
-  the tables of the code a run touches first, of each thread's stack and heap, and of
-  the inodes of the files it opens (exploratory, PageRank on soc-epinions1 on this
-  host). It counts the
+  a cold cell with more than 1% of its file cached after an eviction; a cell that does
+  not run under its peak plus its reserve: a second run that is killed, stopped at its
+  timeout or not complete, whose limit is above the first run's peak plus its reserve,
+  or whose regime, threads, read mode or estimate differ from the first run's (a first
+  run whose limit was no more than its tight limit counts as checked). It lists the
+  cold cells of the planner's choice that no run checked under their tight limit: the
+  first run did not complete, or it ran above that limit and has no second run.
+  It counts the
   cells at a threshold that ran another plan than the threshold's, the cells not run
   (above the run's limit, or no private copy), and the cells stopped at their timeout,
   which check no OOM up to it and nothing else. A process may run `--timeout` seconds
