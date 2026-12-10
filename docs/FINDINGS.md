@@ -2436,8 +2436,40 @@ cites this section where a choice rests on one of them.
   | Direct | 256 MiB | 4,000 | 0 |
 
   A file of 2 GiB read cold through a map in a scope of 4 GiB held 4,912,984 to
-  4,928,968 bytes in 10 runs (8,320 nodes at 592 are 4,925,440): the test of the term in
-  `everygraph-memtest`.
+  4,928,968 bytes in 10 runs (8,320 nodes at 592 are 4,925,440; PR #846).
+- **The reserve is checked as a whole, under a tight limit** (ADR 0035, decisions 2 and
+  6). A check of each figure of the kernel against its term of the reserve was red on
+  memory that killed no run. The build cells of the validation subset broke it 146
+  times on 90 cells (the long-run queue, 2026-12-09, b8f21ad01). The nightly sizes of
+  the no-OOM suite failed it on 11 records of 1,000, builds and dictionaries of 2^20
+  text identifiers on 4 and 16 threads: 737,280 to 2,019,328 bytes of page tables
+  against 381,675 to 1,837,601 for the term and its slack, with 3.1 to 12.4 MB of the
+  kernel's memory in all (75f6fb90b); and on 4 of 1,000, Leiden on a path of 2^20 nodes
+  on 4 threads: 368,640 to 376,832 bytes against 313,777 to 331,460, with 0.78 to
+  0.79 MB in all (de491e212). The reserve there is 25 MB or more. So the check went,
+  and a run under a tight limit took its place: a cold cell of the planner's choice
+  runs again, at the same budget and with the same plan, under a hard limit of its
+  peak plus its plan's reserve, where what the system holds beyond the reserve has no
+  room (exploratory, PR #949, a loaded host; one run each).
+
+  | Run | Cells | First runs killed | Under the tight limit in the first run | Second runs | Second runs killed |
+  |---|--:|--:|--:|--:|--:|
+  | The build, PageRank and components of com-orkut and rmat-20-a450, `--limit 5G` (`20261210T004748Z-tight-limit-linux-x86_64`) | 88 | 0 | 13 | 7 | 0 |
+  | PageRank and components of the same, the reserve's fixed part seeded at 64 KiB and 16 KiB a thread (`20261210T004536Z-tight-limit-seeded-linux-x86_64`) | 64 | 24 | 0 | 4 | 3 |
+
+  In the first run the 32 warm cells passed: 16 refusals, 8 runs of the in-memory
+  regime forced, 4 on the other thread count and 4 at the default budget, each on the
+  graph's own file. The second runs kept the plan of their first (regime and threads)
+  and held 0.3 to 2.9 MB of the kernel's memory in reserves of 18.9 to 52.6 MB; the
+  limit fell most at the change into memory, from 596.9 to 108.4 MB for components on
+  com-orkut. In the seeded run the cells at a threshold have no slack and were killed
+  in their first run; the 4 cells at the change into memory, at budgets of 98.6 to
+  609.6 MB, passed it, and 3 of them were killed in their second run with 1.1 to
+  3.1 MB of the kernel's memory against reserves of 0.7 to 2.7 MB. The fourth held
+  4.2 MB less anonymous memory than in its first run. The two terms are 0.4 to 2.2 MB
+  on these files, inside the margin: a missing term shows only from a file of 4 to 8 GB
+  up (arithmetic), in cells whose budget is above the bytes of their edges, which a run
+  under 5 GB does not reach.
 - **File pages of a run on the map at its smallest budget.** Under `MemoryMax` = budget
   the pages of the graph file get what the ledger and the kernel leave of the limit:
   19 to 224 MB at the end of the runs below. A scan needs no more. PageRank, 2

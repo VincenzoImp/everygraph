@@ -44,7 +44,9 @@
   128 KiB from slabs of its own, whose freed pages go back to the system, and a fork
   holds the allocator's locks (Decision, "Allocators"; Evidence); a failed
   writeback is kept for its file, and the sealed map is gone (Decision, "Written
-  pages").
+  pages"). On 2026-12-10, by ADR 0035's rule that a term of the reserve needs a
+  measured kill: a build counts no index of the files it reads and writes (Decision,
+  "The reserve").
 
 ## Context
 
@@ -252,8 +254,10 @@ documents, nothing run):
   counts the bound whether the file is cold or not: before a run nothing says which
   pages another group has read. Each term counts what the plan holds, not the file's
   size: the page tables the bytes it maps, the index the bytes it reads through the
-  page cache, and a part read direct neither; a build uses the same function
-  (ADR 0035). A plan on the graph file's map counts the file in both terms; a stream
+  page cache, and a part read direct neither; a build uses the same function for what
+  it maps, and counts no index of the files it reads and writes (ADR 0035, decision
+  2: a kind of the kernel's memory gets a term only when it grows with the data and
+  has killed a run). A plan on the graph file's map counts the file in both terms; a stream
   does not read the data part through the map, and counts page tables for the rest
   alone, and the index of the rest alone when it reads the data part direct. A plan
   counts at least what the earlier runs of its session left held in each term: the
@@ -266,7 +270,8 @@ documents, nothing run):
   file's index for a direct stream (24,685,660 bytes). The planner that counts the
   index by read mode names 2,289,484,998 bytes (a plan, pull request 948), and no cold
   run has checked that budget yet (`f2-57-reserve-counts-what-the-plan-holds`). Today a
-  build counts none of its files (`f2-57-reserve-counts-what-the-plan-holds`). The page
+  build does not count the page tables of the dictionary it maps
+  (`f2-57-reserve-counts-what-the-plan-holds`). The page
   tables' term counts every level of
   them, `(m + l) / 511`: with the last level alone it was a page short for each GiB
   mapped (8,404,992 bytes held for a map of 4 GiB, 8,388,608 counted; same PR).

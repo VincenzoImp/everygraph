@@ -602,8 +602,9 @@ Rules for the lines:
     tables alone.
   - *What `m` is.* For the page tables, the bytes of files that the plan maps. For the
     index, the bytes of files that the plan reads through the page cache, mapped or
-    buffered. A part that the plan reads direct counts in neither, and a build counts
-    its own files with the same function (ADR 0035). A plan that reads the edges
+    buffered. A part that the plan reads direct counts in neither. A build counts,
+    with the same function, the page tables of what it maps and no index of the files
+    it reads and writes (ADR 0035). A plan that reads the edges
     through the graph file's map counts the file in both terms. A plan that serves a
     kept result reads no edges: it counts the file less the data part in both terms,
     and the result's bytes in the index too, since a file read again for the results
@@ -623,17 +624,24 @@ Rules for the lines:
     The index stays charged after the graph is closed, and a graph opened again starts
     with nothing left: a direct stream on a file that the same process read through the
     page cache under an earlier open can hold the index that its reserve does not count.
-    What a point query or an export reads through the map is not counted yet either
-    (`f2-57-reserve-counts-what-the-plan-holds`). A file system that serves a
+    Nor does a plan count the page tables of what a point query, an export or a view
+    read through the map outside a call, or, after a kept result is served, the index
+    of that result's bytes. A file system that serves a
     direct open through the page cache (ext4 with `data=journal`, fs-verity, inline
     data, or fscrypt without inline encryption; btrfs for compressed extents; f2fs for
     compressed, verity or inline-data files and fscrypt without inline encryption) is not
-    covered: a direct stream there holds the index that its reserve does not count
-    (`f2-57-reserve-counts-what-the-plan-holds`). Today a build counts none of
-    its files (`f2-57-reserve-counts-what-the-plan-holds`).
+    covered: a direct stream there holds the index that its reserve does not count.
+    Today a build does not count the page tables of the dictionary it maps
+    (`f2-57-reserve-counts-what-the-plan-holds`).
   - *What gets no term.* Everything else the system holds for the process. The 16 MiB
-    and the 2 MiB a thread are its margin, checked as a whole. A term needs the three
-    conditions of ADR 0035.
+    and the 2 MiB a thread are its margin. A kind of the kernel's memory gets a term
+    only when it grows with the data and has killed a run under a hard limit equal to
+    its budget (ADR 0035, decision 2). The margin is checked as a whole: on Linux the
+    validation matrix runs each cell of the planner's choice on a cold file, and again
+    under a hard limit of the cell's peak plus its plan's reserve, where what the
+    system holds beyond the reserve has no room (the tight-limit run; ADR 0035,
+    decision 6). The kernel's figures of a run are facts in its record; none is checked
+    against a term.
 
   Measured on the validation matrix's runner subset under `MemoryMax` = budget
   (exploratory; rows in `bench/results/matrix/exploratory/`, files
@@ -687,7 +695,8 @@ Rules for the lines:
   | A control group or a job shared with other processes; the engine inside Python or another program; a system that reports no memory figure | Nothing about the process: the first statement alone | the engine only | — |
 
   A system enters an enforced or a measured row only by a green run of the validation
-  matrix on it, named in its row. A run's record names its system: the kernel, the file
+  matrix on it, named in its row: no kill, no peak above its budget and, on an enforced
+  row, every tight-limit run complete. A run's record names its system: the kernel, the file
   systems of the data and of the scratch, the page size, the cgroup version, the limit,
   and whether the process is alone in its group. A cell of the matrix records it, and
   the matrix report names the row of this table that each machine's cells belong to
@@ -3324,7 +3333,7 @@ on an idle machine (`docs/WORKER.md` § 1).
 | P-7, P-9 | **Estimates against actuals.** In the suite: the ingest report, each result's provenance and the `result` event record `estimate` and `actual` for peak memory, scratch and output size, and a table-driven test checks the relative error, including `actual` = 0 (P-9). The no-OOM suite asserts that the peak never passes `peak_memory_bytes.high`. The validation matrix (`f1-09-validation-matrix`) records the errors in every cell. | #40, `f1-07-planner-v2`, `f1-09-validation-matrix` |
 | P-22 | With a fake registry entry whose upper bound is far above what it holds until its checkpoint, and with every entry of the registry that declares a checkpoint, at budgets between the two, also on a raw copy and on in-lists that the run builds first: the run goes to its checkpoint and continues when the measured counts fit, holding from there on the plan of what it counted, and is refused there when they do not, with `when: "checkpoint"`, the exact smallest budget, the ledger back at its baseline while the session lives, and the graph file byte-identical (`verify --deep` passes); a run at the budget the refusal names succeeds, and one byte less is refused there (`a_call_with_a_checkpoint_is_admitted_in_three_bands_and_refused_without_a_trace`, `crates/everygraph-engine/tests/planner/checkpoints.rs`). With a fake entry that has a holder of no bound: decided at its checkpoint at every budget, on a claim of its whole budget until it has counted (`a_call_without_a_bound_holds_its_whole_budget_until_it_has_counted`). With statistics that lie and a raw copy the session keeps beside the run: a run refused at its checkpoint drops the copy, the ledger holds what it held before the session kept anything, and the refusal names the smallest budget of the run alone, at which the same session runs the call; where the run alone fits the budget, the refusal names a budget that works and no smallest budget (`a_run_refused_at_its_checkpoint_drops_what_its_session_kept_beside_it`). With each reservation of a run refused in turn, for every call of the registry, and of a build: the memory error of that reservation, the ledger back at its start, the session with what it kept before, no result kept and no graph written; the last reservation of a run is the host's, for the result it hands out, and a run that panics leaves no trace either (`a_run_whose_kth_reservation_is_refused_leaves_no_trace`, `a_run_that_panics_leaves_no_trace`, `a_kept_result_whose_kth_reservation_is_refused_leaves_the_file_as_it_was`, `a_build_whose_kth_reservation_is_refused_writes_no_graph`). Two calls that hold their memory at once in a ledger that fits one: the second is refused before any work or runs in what is left, and neither fails during its run (`two_calls_in_a_ledger_that_fits_one_never_fail_during_their_run`). With `.stats` that lie, the statistics of another graph of the same nodes and entries: every call ends with its result, the same as with true statistics, or with a refusal or the memory error, the ledger back at its start (the fuzz target `stats`, `crates/everygraph-engine/fuzz`); a hub and a flat lie reach the kernels' own refused reservations. The words of a reservation refused past the plan, with and without a bound, and of a read refused once its plain copy is written (`a_run_that_passes_its_plan_says_by_how_much`, `the_words_of_a_refusal_come_from_its_cause`, `crates/everygraph-host/tests/all/render.rs`; `test_a_refusal_at_a_checkpoint_says_when`, `crates/everygraph-py/tests/test_kernels.py`). | `f1-07-planner-v2` |
 | P-11 | With a stubbed operating system reporting a given physical memory, container limit, free memory and (Windows) commit charge, and once reporting no memory figure, the default budget follows P-11 (`crates/everygraph-core/tests/all/system_memory.rs`; `the_default_budget_follows_the_figures_or_is_the_smallest_that_fits` and `without_a_memory_figure_the_default_budget_is_the_smallest_that_fits`, `crates/everygraph-engine/tests/planner/`); the Linux probe on fake cgroup trees (`memory_probe` unit tests: limits on a parent, on the root of a private namespace, `memory.high`, a file that may not be read); on the runners the system states its figures and the default follows the rule on them, on macOS against `sysctl` and `vm_stat` and on Windows against `GlobalMemoryStatusEx` (`crates/everygraph-io/tests/all/memory_query.rs`; macOS 15 and Linux arm64 green in run 47552707595, Windows not observed yet), and on Windows inside a job object with a limit on each process and with a limit on the whole job shared with a second process (`commit_limit.rs`, `job_memory_limit.rs`); two graphs opened in one process share it. | `f1-07-planner-v2`, `m2-19-allocator-policy` |
-| P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does. Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Written bytes not yet on the drive stay within the room beside the ledger on every write path (`crates/everygraph-io/tests/written.rs`), and the suite fails a run in which the kernel's `file_dirty + file_writeback` passes the process's count of them by more than a piece per thread and the counters' lag. The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator`, `f2-33-written-pages-bounded` |
+| P-21 | The no-OOM suite runs each operation in a scope with `MemoryMax` equal to its budget, its ledger the budget less the reserve, on a claim inside a root as a Python call runs (`crates/everygraph-memtest/tests/cgroup.rs`); the validation matrix runs its Linux cells on a root alone, as the command line does, and each cold cell of the planner's choice again under a hard limit of its peak plus its plan's reserve (`tools/matrix.py`, the role `tight`). Kept blocks are given back on both paths (`crates/everygraph-io/tests/pages.rs`). Written bytes not yet on the drive stay within the room beside the ledger on every write path (`crates/everygraph-io/tests/written.rs`), and the suite fails a run in which the kernel's `file_dirty + file_writeback` passes the process's count of them by more than a piece per thread and the counters' lag. The allocator's count beyond the ledger, less the test's input, stays within `16 MiB + t × 2 MiB` in every run of that suite; the count is within 128 KiB a thread of the blocks held (`crates/everygraph-io/tests/heap.rs`). Two graphs and two calls in one Python process share one ledger, whether the second plans after the first claims or between its plan and its claim (`test_graphs_and_calls_of_a_process_share_one_ledger`). | `m2-19-allocator-policy`, `f1-22-one-counted-allocator`, `f2-33-written-pages-bounded` |
 | P-19, P-20 | The plan schema has no key in seconds outside `measured`, and a lint over the message catalogue finds no duration in a plan, dry-run or `explain` text before a run. A run with a fake clock and fake read counters fills `measured` with the rates the counters give (`crates/everygraph-engine/tests/measured.rs`), and a forced change at a pass boundary appears in `measured.changes` with its pass. | `f1-06-measured-rates`, `f1-07-planner-v2`, `f5-01-python-core` |
 | G-1, G-2 | Every phase name in the registry matches `^[a-z]{1,11}$`; every operation's emitted phases equal its plan's. | #45 |
 | G-5 – G-9 | Property tests on recorded streams: percentages never decrease and never reach 100 before the final event; no `eta_seconds` before the thresholds of G-7; none when `total` is null; a final event's detail contains no `~`. | `f2-44-progress-and-stop-checks` |

@@ -123,7 +123,11 @@ threads there.
 The matrix's options (`bench/README.md`, "The validation matrix"): `--limit` is the
 memory of the cells that run at once, together; `--jobs N` runs the cells of up to N
 graphs at once within it, and a grid subset (timed) runs with `--jobs 1`. A thresholds
-subset (`validation`) runs PageRank for 2 iterations, a grid subset for 20.
+subset (`validation`) runs PageRank for 2 iterations, a grid subset for 20. A matrix job
+is green on memory by three things: no kill, no process above its budget, and every
+tight-limit run complete (a cold cell of the planner's choice run again under a hard
+limit of its peak plus its plan's reserve). The kernel's figures of a cell are recorded,
+and none is checked against a term of the reserve (ADR 0035, decision 6).
 
 The host lock (`tools/host_lock.sh`) has two classes, each a lock of its own on its own
 half of the cores: `gate` (the test steps of `tools/gate.sh merge`, `full` and `changed`,
