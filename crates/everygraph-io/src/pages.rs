@@ -109,19 +109,57 @@ struct Maps;
 
 /// The freed blocks kept for reuse, and their bytes.
 static SHELF: Shelf = Shelf {
-    blocks: Mutex::new(Vec::new()),
+    blocks: Mutex::new(Blocks {
+        len: 0,
+        at: [Block::NONE; KEPT_BLOCKS],
+    }),
     bytes: AtomicU64::new(0),
 };
 
 struct Shelf {
-    /// Each block's start and length, a whole number of pages as [`sys::map`] mapped.
-    blocks: Mutex<Vec<Block>>,
+    blocks: Mutex<Blocks>,
     bytes: AtomicU64,
 }
 
+/// The kept blocks, in place: keeping one allocates nothing under the shelf's lock.
+pub(crate) struct Blocks {
+    len: usize,
+    at: [Block; KEPT_BLOCKS],
+}
+
+impl Blocks {
+    fn all(&self) -> &[Block] {
+        &self.at[..self.len]
+    }
+
+    fn push(&mut self, block: Block) -> bool {
+        let Some(free) = self.at.get_mut(self.len) else {
+            return false;
+        };
+        *free = block;
+        self.len += 1;
+        true
+    }
+
+    fn swap_remove(&mut self, at: usize) -> Block {
+        self.len -= 1;
+        self.at.swap(at, self.len);
+        self.at[self.len]
+    }
+}
+
+/// A block's start and length, a whole number of pages as [`sys::map`] mapped.
+#[derive(Clone, Copy)]
 struct Block {
     start: NonNull<u8>,
     len: usize,
+}
+
+impl Block {
+    const NONE: Self = Self {
+        start: NonNull::dangling(),
+        len: 0,
+    };
 }
 
 // SAFETY: a kept block is owned by the shelf alone: no reference to its pages exists
@@ -129,7 +167,8 @@ struct Block {
 unsafe impl Send for Block {}
 
 impl Shelf {
-    fn lock(&self) -> MutexGuard<'_, Vec<Block>> {
+    fn lock(&self) -> MutexGuard<'_, Blocks> {
+        crate::heap::fork::register();
         self.blocks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -147,6 +186,7 @@ impl Shelf {
                     || b.start.addr().get().is_multiple_of(sys::HUGE_PAGE))
         };
         let (at, _) = blocks
+            .all()
             .iter()
             .enumerate()
             .filter(|(_, b)| fits(b))
@@ -170,13 +210,14 @@ impl Shelf {
     /// when [`KEPT_BLOCKS`] are kept already.
     fn keep(&self, start: NonNull<u8>, len: usize) -> bool {
         let mut blocks = self.lock();
-        if blocks.len() >= KEPT_BLOCKS {
+        if !blocks.push(Block { start, len }) {
             return false;
         }
-        blocks.push(Block { start, len });
+        // Under the lock: a `take` of the block subtracts only after these adds.
         self.bytes
             .fetch_add(everygraph_core::widen(len), Ordering::Relaxed);
         written::held(everygraph_core::widen(len));
+        drop(blocks);
         true
     }
 
@@ -187,7 +228,8 @@ impl Shelf {
         while given < bytes {
             let block = {
                 let mut blocks = self.lock();
-                let Some((at, _)) = blocks.iter().enumerate().max_by_key(|(_, b)| b.len) else {
+                let Some((at, _)) = blocks.all().iter().enumerate().max_by_key(|(_, b)| b.len)
+                else {
                     break;
                 };
                 blocks.swap_remove(at)
@@ -215,8 +257,7 @@ impl Kept for Shelf {
     fn give_back(&self, bytes: u64) {
         let given = self.unmap(bytes);
         if given < bytes {
-            // A writeback that fails here fails the next write of its file.
-            let _ = written::give_back(bytes - given);
+            written::give_back(bytes - given);
         }
     }
 
@@ -235,6 +276,12 @@ impl Kept for Shelf {
     fn freed(&self, bytes: u64) {
         written::freed(bytes);
     }
+}
+
+/// The kept blocks locked: what a fork holds.
+#[cfg(all(unix, not(miri)))]
+pub(crate) fn lock_shelf() -> MutexGuard<'static, Blocks> {
+    SHELF.lock()
 }
 
 /// Bytes of the kept blocks alone: anonymous memory, unlike the written bytes that
@@ -426,10 +473,10 @@ pub(crate) mod sys {
 
     /// Maps of this size or more start at a multiple of it, so that the kernel can back
     /// them with transparent huge pages where it is allowed to.
-    pub(super) const HUGE_PAGE: usize = 2 << 20;
+    pub(crate) const HUGE_PAGE: usize = 2 << 20;
 
     /// The size of a page, read once.
-    pub(super) fn page() -> usize {
+    pub(crate) fn page() -> usize {
         static PAGE: AtomicUsize = AtomicUsize::new(0);
         let mut page = PAGE.load(Ordering::Relaxed);
         if page == 0 {
@@ -450,16 +497,21 @@ pub(crate) mod sys {
     /// which [`unmap_block`] frees.
     pub(crate) fn map(len: usize) -> Option<NonNull<u8>> {
         let rounded = len.checked_next_multiple_of(page())?;
+        fresh(rounded).inspect(|_| super::remapped(rounded, 0))
+    }
+
+    /// Maps `len` bytes, whole pages, as [`map`] does, outside the count of the maps.
+    pub(crate) fn fresh(len: usize) -> Option<NonNull<u8>> {
         // Miri unmaps only whole regions, so under Miri maps are page-aligned only.
-        if rounded < HUGE_PAGE || cfg!(miri) {
-            return raw_map(rounded).inspect(|_| super::remapped(rounded, 0));
+        if len < HUGE_PAGE || cfg!(miri) {
+            return raw_map(len);
         }
-        let padded = rounded.checked_add(HUGE_PAGE)?;
+        let padded = len.checked_add(HUGE_PAGE)?;
         let base = raw_map(padded)?.as_ptr();
         let head = base.addr().wrapping_neg() % HUGE_PAGE;
         let start = base.wrapping_add(head);
-        let tail = padded - head - rounded;
-        // Head and tail are whole pages, because `base`, `HUGE_PAGE` and `rounded` are.
+        let tail = padded - head - len;
+        // Head and tail are whole pages, because `base`, `HUGE_PAGE` and `len` are.
         if head > 0 {
             // SAFETY: `base .. start` is the start of the map made above, outside the
             // block that is returned. A refusal leaves pages outside the count.
@@ -467,9 +519,8 @@ pub(crate) mod sys {
         }
         if tail > 0 {
             // SAFETY: the `tail` bytes after the block are the end of the same map.
-            let _ = unsafe { unmap(start.wrapping_add(rounded), tail) };
+            let _ = unsafe { unmap(start.wrapping_add(len), tail) };
         }
-        super::remapped(rounded, 0);
         NonNull::new(start)
     }
 
@@ -561,7 +612,7 @@ pub(crate) mod sys {
     /// `false` when the kernel refused: `ENOMEM` when the unmap would split a mapping
     /// and the process is at `vm.max_map_count`. The pages then stay mapped, and are
     /// lost to the process. No panic: this runs inside the global allocator.
-    unsafe fn unmap(start: *mut u8, len: usize) -> bool {
+    pub(crate) unsafe fn unmap(start: *mut u8, len: usize) -> bool {
         #[cfg(test)]
         super::tests::unmapping();
         // SAFETY: the caller's guarantee.
@@ -573,13 +624,21 @@ pub(crate) mod sys {
 pub(crate) mod sys {
     use std::ptr::NonNull;
 
-    pub(super) const HUGE_PAGE: usize = 2 << 20;
+    pub(crate) const HUGE_PAGE: usize = 2 << 20;
 
-    pub(super) fn page() -> usize {
+    pub(crate) fn page() -> usize {
         unreachable!("only Unix maps blocks")
     }
 
     pub(crate) fn map(_: usize) -> Option<NonNull<u8>> {
+        unreachable!("only Unix maps blocks")
+    }
+
+    pub(crate) fn fresh(_: usize) -> Option<NonNull<u8>> {
+        unreachable!("only Unix maps blocks")
+    }
+
+    pub(crate) unsafe fn unmap(_: *mut u8, _: usize) -> bool {
         unreachable!("only Unix maps blocks")
     }
 
@@ -597,15 +656,14 @@ pub(crate) mod sys {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    /// Held by each test here that maps blocks, so that the counts move only with its
-    /// own.
-    static ALONE: Mutex<()> = Mutex::new(());
-
-    fn alone() -> MutexGuard<'static, ()> {
+    /// Held by each test of the crate that maps blocks or takes slots, here and in
+    /// `heap`, so that the counts of the maps and of the slabs move only with its own.
+    pub(crate) fn alone() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
         ALONE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -681,6 +739,46 @@ mod tests {
         // SAFETY: allocated above with `anchor`, not used again.
         unsafe { pages.deallocate(live.cast(), anchor) };
         give_back_blocks();
+    }
+
+    /// Blocks freed and taken again by 8 threads at once never make the kept bytes read
+    /// more than the shelf can hold: a block is counted before any `take` can find it,
+    /// so the count never wraps below zero. The source of truth is the shelf's capacity.
+    #[test]
+    #[cfg_attr(miri, ignore = "160,000 maps take hours under Miri")]
+    fn the_kept_bytes_stay_within_the_shelf_while_threads_free_and_take() {
+        use std::sync::atomic::AtomicBool;
+
+        let _alone = alone();
+        let layout = Layout::from_size_align(LARGE_BLOCK, 8).unwrap();
+        let most = u64::try_from(KEPT_BLOCKS * LARGE_BLOCK).unwrap();
+        let done = AtomicBool::new(false);
+        let highest = std::thread::scope(|s| {
+            let reader = s.spawn(|| {
+                let mut highest = 0;
+                while !done.load(Ordering::Relaxed) {
+                    highest = highest.max(kept_blocks());
+                }
+                highest
+            });
+            let workers: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        let pages = PAGES.allocator();
+                        for _ in 0..20_000 {
+                            let block = pages.allocate(layout).unwrap();
+                            // SAFETY: allocated above with this layout, not used again.
+                            unsafe { pages.deallocate(block.cast(), layout) };
+                        }
+                    })
+                })
+                .collect();
+            workers.into_iter().for_each(|w| w.join().unwrap());
+            done.store(true, Ordering::Relaxed);
+            reader.join().unwrap()
+        });
+        give_back_blocks();
+        assert!(highest <= most, "{highest} kept bytes read, {most} at most");
     }
 
     /// Maps of 2 MiB or more start on a 2 MiB boundary, where huge pages can back them;

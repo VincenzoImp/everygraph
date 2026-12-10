@@ -320,7 +320,7 @@ mod tests {
         }
     }
 
-    /// A map of a file without a name, whole or sealed, releases its claim while the map
+    /// A map of a whole file without a name releases its claim while the map
     /// still holds the file's inode: once the map is gone, the system may give the inode
     /// to a new file, whose sinks a claim still held would refuse. An empty map holds no
     /// inode and takes no claim. The source of truth is `/proc/self/maps`.
@@ -352,12 +352,6 @@ mod tests {
         let whole = crate::MmapSource::from_file(&file).unwrap();
         drop(file);
         assert_eq!(released_while_mapped(whole, key), Some(true), "whole");
-
-        let (file, key) = unlinked(&[]);
-        let mut spill = crate::ScratchFile::new(file);
-        spill.write_all(&[2; 4096]).unwrap();
-        let sealed = spill.seal().unwrap();
-        assert_eq!(released_while_mapped(sealed, key), Some(true), "sealed");
 
         let (file, key) = unlinked(&[]);
         let empty = crate::MmapSource::from_file(&file).unwrap();

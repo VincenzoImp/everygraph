@@ -28,16 +28,15 @@
 //! [`WRITE_PIECE`], so the count passes the room by at most one piece per thread that
 //! writes, which the reserve's term for a thread holds (`docs/ux-contract.md` P-21).
 //!
-//! A file keeps its count until its pages are clean or gone with the file. A spill file
-//! that is sealed keeps it with its map
-//! ([`ScratchFile::seal`](crate::ScratchFile::seal)): nothing waits at the seal, and
-//! its pages are written back when the room asks for it, or go with the map when the
-//! file has no name. A file that leaves this crate (`into_file`, a `finish`), or is
-//! dropped under its name, is written back first, because nothing counts its pages
-//! after.
-//! A sealed file keeps its one handle open while it counts. Those handles take at most
-//! a quarter of the process's limit of open files: past that, a seal writes its file
-//! back and closes the handle.
+//! A writeback that fails is kept for its file, whichever thread met it: the file's next
+//! write, settle and sync fail, and every one after. `sync_file_range` reports the error
+//! once for the file's handle, and the sinks have one handle, so a later `fsync` would
+//! not see it, and a sink could be renamed as durable without its lost pages
+//! (`PostgreSQL` treats a failed writeback as lost data for the same reason).
+//!
+//! A file keeps its count until its pages are clean or gone with the file. A file that
+//! leaves this crate (`into_file`, a `finish`), or is dropped under its name, is written
+//! back first, because nothing counts its pages after.
 //!
 //! The root tells its limit when it is made and when it is raised (`raise_to`), and
 //! each change of what its ledger holds, in it or in a budget inside it, as a change;
@@ -55,7 +54,7 @@
 use std::fs::File;
 use std::io;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicI32, AtomicU64};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
 use everygraph_core::widen;
@@ -77,22 +76,27 @@ static LIMIT: AtomicU64 = AtomicU64::new(u64::MAX);
 /// that a block that moves between the two is never missed between two reads.
 static HELD: AtomicU64 = AtomicU64::new(0);
 
-/// The sealed files that keep their handle open for their count.
-static SEALED: AtomicUsize = AtomicUsize::new(0);
-
 /// The files that count, for the writer that waits for the largest.
 static FILES: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
 
 /// Signalled, under `FILES`'s lock, once a writer that wrote a file back has let it go.
 static LET_GO: Condvar = Condvar::new();
 
-/// The one handle of a file being written, and its bytes written since its last
-/// writeback.
+/// The code of an input/output error, what a failed writeback reports.
+#[cfg(unix)]
+const EIO: i32 = libc::EIO;
+#[cfg(not(unix))]
+const EIO: i32 = 5;
+
+/// The one handle of a file being written, its bytes written since its last writeback,
+/// and the error of its first failed writeback.
 #[derive(Debug)]
 struct Pending {
     /// `None` only once the file was taken out, or while it closes.
     file: Option<File>,
     bytes: AtomicU64,
+    /// The system's code of the error, or 0.
+    failed: AtomicI32,
 }
 
 impl Pending {
@@ -102,15 +106,36 @@ impl Pending {
             .expect("the file closes only with its count")
     }
 
-    /// Writes the file back and waits for it; returns the bytes taken off the count.
-    fn write_back(&self) -> io::Result<u64> {
+    /// Writes the file back and waits for it; returns the bytes taken off the count. A
+    /// failure is kept.
+    fn write_back(&self) -> u64 {
         let bytes = self.bytes.swap(0, AcqRel);
         if bytes == 0 {
-            return Ok(0);
+            return 0;
         }
         let done = sys::write_back(self.file(), true);
+        #[cfg(all(test, unix))]
+        let done = done.and(tests::injected(self.file()));
+        self.keep(done);
         UNSYNCED.fetch_sub(bytes, AcqRel);
-        done.map(|()| bytes)
+        bytes
+    }
+
+    /// Keeps the error of a failed writeback, the first one.
+    fn keep(&self, done: io::Result<()>) {
+        if let Err(error) = done {
+            // A writeback's errors come from the system; EIO for any other.
+            let code = error.raw_os_error().filter(|&c| c != 0).unwrap_or(EIO);
+            let _ = self.failed.compare_exchange(0, code, AcqRel, Acquire);
+        }
+    }
+
+    /// The error of the file's first failed writeback, if one failed.
+    fn kept(&self) -> io::Result<()> {
+        match self.failed.load(Acquire) {
+            0 => Ok(()),
+            code => Err(io::Error::from_raw_os_error(code)),
+        }
     }
 
     /// Takes the file's bytes off the count without a writeback.
@@ -120,12 +145,12 @@ impl Pending {
 
     /// Writes the file back and waits for it when the room is bounded; otherwise takes
     /// its bytes off the count.
-    fn settle(&self) -> io::Result<()> {
+    fn settle(&self) {
         if LIMIT.load(Acquire) == u64::MAX {
             self.forget();
-            return Ok(());
+        } else {
+            self.write_back();
         }
-        self.write_back().map(drop)
     }
 }
 
@@ -137,8 +162,6 @@ impl Pending {
 pub(crate) struct Written {
     /// `None` only once [`into_file`](Self::into_file) took the file out.
     pending: Option<Arc<Pending>>,
-    /// Kept with a map, and counted in `SEALED`.
-    sealed: bool,
     /// A regular file or a block device, on Linux. A pipe, a FIFO, a socket or a
     /// character device has no pages to write back (`sync_file_range` fails with
     /// `ESPIPE`): its writes go through.
@@ -157,6 +180,7 @@ impl Written {
         let pending = Arc::new(Pending {
             file: Some(file),
             bytes: AtomicU64::new(0),
+            failed: AtomicI32::new(0),
         });
         if counted {
             let mut files = lock();
@@ -165,7 +189,6 @@ impl Written {
         }
         Self {
             pending: Some(pending),
-            sealed: false,
             counted,
             claim,
         }
@@ -192,7 +215,7 @@ impl Written {
     ///
     /// # Errors
     ///
-    /// A writeback failed.
+    /// A writeback of this file failed, now or before.
     pub(crate) fn wrote(&self, bytes: usize) -> io::Result<()> {
         if !self.counted {
             return Ok(());
@@ -205,12 +228,12 @@ impl Written {
         pending.bytes.fetch_add(bytes, AcqRel);
         let room = room();
         if total > room / 2 {
-            sys::write_back(pending.file(), false)?;
+            pending.keep(sys::write_back(pending.file(), false));
         }
         if total > room {
-            give_back(total - room / 2)?;
+            give_back(total - room / 2);
         }
-        Ok(())
+        pending.kept()
     }
 
     /// Writes the file back and waits for it when the room is bounded; otherwise takes
@@ -218,22 +241,51 @@ impl Written {
     ///
     /// # Errors
     ///
-    /// The writeback failed.
+    /// A writeback of this file failed, now or before.
     pub(crate) fn settle(&self) -> io::Result<()> {
-        self.pending().settle()
+        self.pending().settle();
+        self.checked()
     }
 
-    /// Takes the file's bytes off the count without a writeback: it was synced, or it was
-    /// emptied.
-    pub(crate) fn forget(&self) {
-        self.pending().forget();
+    /// Syncs the file (`fsync`), which then leaves the count.
+    ///
+    /// # Errors
+    ///
+    /// The sync failed, or a writeback of this file failed before, which the sync may
+    /// no longer see.
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        let pending = self.pending();
+        pending.file().sync_all()?;
+        self.checked()?;
+        pending.forget();
+        Ok(())
+    }
+
+    /// The error of a failed writeback of the file, read once no other thread writes it
+    /// back: a give-back that holds the file may have met an error that this thread's
+    /// own writeback or sync no longer sees, and keeps it before it lets go.
+    fn checked(&self) -> io::Result<()> {
+        let pending = self
+            .pending
+            .as_ref()
+            .expect("the file is taken out only with the count");
+        // A give-back takes the file out of the list under this lock, and lets it go
+        // before it signals under it, so no signal is lost between check and wait.
+        let mut files = lock();
+        while Arc::strong_count(pending) > 1 {
+            #[cfg(all(test, unix))]
+            tests::waiting(pending.file());
+            files = LET_GO.wait(files).unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(files);
+        pending.kept()
     }
 
     /// The file, once [settled](Self::settle): it leaves the count.
     ///
     /// # Errors
     ///
-    /// The writeback failed.
+    /// A writeback of this file failed, now or before.
     pub(crate) fn into_file(mut self) -> io::Result<File> {
         self.settle()?;
         let mut pending = self
@@ -258,27 +310,6 @@ impl Written {
             }
         }
     }
-
-    /// Ends the writes of a file that stays mapped. What it holds stays counted, with the
-    /// handle, and is written back when the room asks for it (`Some`). With nothing to
-    /// count (an unbounded room, or nothing written since the last writeback), or with a
-    /// quarter of the process's limit of open files held by sealed files already, the
-    /// file is settled now and its handle can close (`None`).
-    ///
-    /// # Errors
-    ///
-    /// The writeback failed.
-    pub(crate) fn seal(mut self) -> io::Result<Option<Self>> {
-        if LIMIT.load(Acquire) != u64::MAX && self.pending().bytes.load(Acquire) > 0 {
-            if SEALED.fetch_add(1, AcqRel) < sys::open_file_limit() / 4 {
-                self.sealed = true;
-                return Ok(Some(self));
-            }
-            SEALED.fetch_sub(1, AcqRel);
-        }
-        self.settle()?;
-        Ok(None)
-    }
 }
 
 impl Drop for Written {
@@ -287,16 +318,13 @@ impl Drop for Written {
         let Some(pending) = &self.pending else {
             return;
         };
-        if self.sealed {
-            SEALED.fetch_sub(1, AcqRel);
-        }
         if pending.bytes.load(Acquire) == 0 {
             return;
         }
         // A file without a name and without a map loses its pages with its last handle,
         // and its bytes leave the count then (`Pending`'s drop).
         if !unlinked(pending.file()) {
-            let _ = pending.settle();
+            pending.settle();
         }
     }
 }
@@ -379,12 +407,8 @@ fn room() -> u64 {
 }
 
 /// Writes back the files with the most bytes first, and waits for them, until `bytes`
-/// are off the count or none is left.
-///
-/// # Errors
-///
-/// A writeback failed.
-pub(crate) fn give_back(bytes: u64) -> io::Result<()> {
+/// are off the count or none is left. A failed writeback is kept for its file.
+pub(crate) fn give_back(bytes: u64) {
     let mut files: Vec<(u64, Weak<Pending>)> = lock()
         .iter()
         .filter_map(|f| {
@@ -400,12 +424,21 @@ pub(crate) fn give_back(bytes: u64) -> io::Result<()> {
         }
         // One file held at a time, while it is written back (`Written::into_file`).
         if let Some(file) = file.upgrade() {
-            let done = file.write_back();
-            let_go(file);
-            given += done?;
+            let held = Holding(Some(file));
+            given += held.0.as_ref().map_or(0, |file| file.write_back());
         }
     }
-    Ok(())
+}
+
+/// A file held for its writeback, let go when dropped, also by a panic.
+struct Holding(Option<Arc<Pending>>);
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        if let Some(file) = self.0.take() {
+            let_go(file);
+        }
+    }
 }
 
 /// Lets go of a file held for its writeback, and wakes an `into_file` that waits for
@@ -420,9 +453,57 @@ fn let_go(file: Arc<Pending>) {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use std::io::Write as _;
     use std::os::fd::{AsRawFd as _, OwnedFd};
 
     use super::*;
+
+    /// The handle whose writebacks fail, or -1.
+    static FAILING: AtomicI32 = AtomicI32::new(-1);
+
+    /// The handle of the last file whose `checked` waited for a give-back, or -1.
+    static WAITING: AtomicI32 = AtomicI32::new(-1);
+
+    /// Called by `Written::checked` before it waits for a give-back.
+    pub(super) fn waiting(file: &File) {
+        WAITING.store(file.as_raw_fd(), Release);
+    }
+
+    /// `EIO` for a writeback of the file that a test makes fail.
+    pub(super) fn injected(file: &File) -> io::Result<()> {
+        if FAILING.load(Acquire) == file.as_raw_fd() {
+            return Err(io::Error::from_raw_os_error(libc::EIO));
+        }
+        Ok(())
+    }
+
+    /// A writeback of a file that fails in another thread's give-back is kept for the
+    /// file: its next write, settle and sync fail, the sync although its own `fsync`
+    /// passes. The source of truth is the error put into the writeback.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_writeback_fails_the_next_write_settle_and_sync_of_its_file() {
+        let dir = crate::test_dir::TestDir::new("written-failed");
+        let file = File::create(dir.join("file")).expect("a file");
+        let written = Written::new(file, None);
+        let write = |written: &Written| {
+            written.file().write_all(&[1; 4096]).expect("a write");
+            written.wrote(4096)
+        };
+        write(&written).expect("no writeback yet");
+        FAILING.store(written.file().as_raw_fd(), Release);
+        std::thread::scope(|s| s.spawn(|| give_back(u64::MAX)).join().expect("no panic"));
+        FAILING.store(-1, Release);
+        for (call, result) in [
+            ("write", write(&written)),
+            ("settle", written.settle()),
+            ("sync", written.sync()),
+        ] {
+            let code = result.err().and_then(|e| e.raw_os_error());
+            assert_eq!(code, Some(libc::EIO), "{call}");
+        }
+    }
 
     /// `into_file` gives the file's own handle back, also while a writeback holds the
     /// file: it waits until the writer lets it go, and needs no free handle.
@@ -448,10 +529,50 @@ mod tests {
         });
     }
 
+    /// A writeback that another thread holds the file for, and that fails, fails the
+    /// file's `into_file`, `sync` and `settle` though their own writeback found nothing
+    /// left to write: each waits until the give-back lets the file go and reads the
+    /// error it kept. The test thread plays the give-back: it holds the file, keeps an
+    /// `EIO`, and lets go. The source of truth is the error put in.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_writeback_in_another_thread_fails_into_file_sync_and_settle() {
+        let dir = crate::test_dir::TestDir::new("written-held");
+        type End = fn(Written) -> io::Result<()>;
+        let ends: [(&str, End); 3] = [
+            ("into_file", |w| w.into_file().map(drop)),
+            ("sync", |w| w.sync()),
+            ("settle", |w| w.settle()),
+        ];
+        for (k, (call, end)) in ends.into_iter().enumerate() {
+            let file = File::create(dir.join(format!("file-{k}"))).expect("a file");
+            let written = Written::new(file, None);
+            let held = Arc::clone(written.pending.as_ref().expect("the count"));
+            let fd = held.file().as_raw_fd();
+            WAITING.store(-1, Release);
+            std::thread::scope(|s| {
+                let ender = s.spawn(|| end(written));
+                while WAITING.load(Acquire) != fd && !ender.is_finished() {
+                    std::thread::yield_now();
+                }
+                assert_eq!(WAITING.load(Acquire), fd, "{call} waits for the give-back");
+                held.keep(Err(io::Error::from_raw_os_error(libc::EIO)));
+                let_go(held);
+                let code = ender.join().expect("no panic").err();
+                assert_eq!(
+                    code.and_then(|e| e.raw_os_error()),
+                    Some(libc::EIO),
+                    "{call}"
+                );
+            });
+        }
+    }
+
     /// A kept block counts as held while it is kept, and leaves the count when it is
     /// reused or given back.
     #[test]
     fn a_kept_block_leaves_what_is_held_when_it_is_reused() {
+        let _alone = crate::pages::tests::alone();
         let beside = || HELD.load(Acquire).wrapping_sub(crate::pages::kept_blocks());
         let before = beside();
         for _ in 0..2 {

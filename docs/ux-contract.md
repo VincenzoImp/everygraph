@@ -549,8 +549,10 @@ Rules for the lines:
 
   The heap beyond the ledger is a count. The command line and the Python module have
   one allocator (`everygraph_io::Heap`, ADR 0031): it maps every block of 128 KiB or
-  more, so no large block of the engine reaches the system allocator, and it counts the
-  bytes it holds (mapped blocks exactly, smaller ones within 128 KiB a live thread). The most bytes it held beyond the ledger during a run is the
+  more and, on Unix, serves the blocks from a page up from slabs of its own, so only
+  blocks below a page of the engine reach the system allocator, and it counts the
+  bytes it holds (mapped blocks and slots exactly, the system allocator's within
+  128 KiB a live thread). The most bytes it held beyond the ledger during a run is the
   run fact `untracked_peak_bytes` (`meta.run`; `untracked_peak_bytes` of a Python read),
   absent where no allocator counts (wasm32, a Rust program with an allocator of its
   own). The ledger is every reservation of the process, a call's claim and the
@@ -568,12 +570,17 @@ Rules for the lines:
   read 0 for the ptwiki clickstream ×4 and its three kernels at 1 and 16 threads, and
   for pagerank on soc-Epinions1 where the command line reads 86 kB: the graph and the
   results a Python process keeps hold reservations larger than what they use.
-  In the command line, no large block reaches the system allocator, so glibc's
-  thresholds stay at 128 KiB. In Python the host's own code frees large glibc blocks
-  and raises them for the whole process, and glibc may then keep the engine's small
-  blocks after they are freed. Neither that nor what the system allocator keeps of
-  freed small blocks is in the count: the reserve covers them, and the matrix's
-  anonymous peaks check them.
+  A freed slot of a slab is free for every thread, and the pages of freed slots go
+  back to the system once they pass 2 MiB: what the allocator keeps of freed blocks
+  from a page up is at most that, on every thread count. glibc kept them in each thread's heap
+  below any small block made later: 39 to 57 MB beyond the ledger's peak in the build
+  of dblp-author-paper on 8 threads, against 0 with the slabs (exploratory,
+  `docs/FINDINGS.md`, "Memory and native I/O").
+  In the command line, no block of a page or more reaches the system allocator, so
+  glibc's thresholds stay at 128 KiB. In Python the host's own code frees large glibc
+  blocks and raises them for the whole process. What the system allocator keeps of
+  freed blocks below a page, and the 2 MiB of freed slots, are not in the count: the reserve
+  covers them, and the matrix's anonymous peaks check them.
   - *`(m + l) / 511`, page tables, at the most.* An 8-byte entry for each 4 KiB page
     of a mapped graph file and of the ledger's memory, and for each table of 512
     entries an entry in the level above, up to the top (`1/512 + 1/512² + …`); fewer
@@ -651,9 +658,9 @@ Rules for the lines:
   charged to the limit and cannot be dropped until the drive has them. They stay in the
   room the limit leaves beside the ledger: a write past that room waits until the
   files with the most such bytes are written back. A part of a claim not used yet is
-  room until the call uses it. A spill file sealed for reading keeps its count with its
-  map, so the seal does not wait for the drive. With no limit, nothing is written back
-  and nothing waits. Each write is cut into
+  room until the call uses it. A writeback that fails fails every later write and sync
+  of its file, so no output is renamed as durable without its pages. With no limit,
+  nothing is written back and nothing waits. Each write is cut into
   pieces of 256 KiB, so the count passes the room by at most one piece per thread that
   writes, which the thread's 2 MiB holds. In Python
   the budget is the engine's: what the host program allocates itself is not counted.

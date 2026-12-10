@@ -2351,6 +2351,54 @@ cites this section where a choice rests on one of them.
   glibc's thread heaps and was killed at a budget it fits (PR #576). Hence `Heap`, the
   global allocator of the command line and of the Python module, which maps large blocks
   as `PAGES` does.
+- **Freed blocks of a page to 128 KiB stayed in glibc's thread heaps.** The build of
+  dblp-author-paper (`--ids string`, a budget of 348,586,183 bytes, 8 threads, alone
+  under a limit of 500 MB): the anonymous peak passed the ledger's peak by 39.2 to
+  57.1 MB (5 runs), by 21.5 MB with glibc's per-thread cache off, 37.3 MB with one
+  arena, 41.1 MB with both. With glibc's mmap threshold at 65,536 and 32,768 bytes it
+  passed it by 36.9 and 45.7 MB, and at 16,384 and 4,096 it stayed 25.6 and 18.4 MB
+  below, at 1.4 to 1.8 times the processor time: the blocks are buffers of 16 to
+  32 KiB. With jemalloc 5.3 in place of glibc below 128 KiB: killed with its default
+  decay, 3.7 MB above and 3.2 MB below with `dirty_decay_ms:0,muzzy_decay_ms:0`;
+  with mimalloc 3: 100.3 MB, and 31.4 MB with `MIMALLOC_PURGE_DELAY=0`. With the slabs
+  of `Heap` it stayed 0.6 to 5.6 MB below (3 runs), at 1.05, 0.89 and 1.04 of the
+  processor time of glibc in three pairs, which is no detectable change on a loaded
+  host. Under a limit equal to the budget, glibc's build was killed and the slabs'
+  build ran (anonymous peak 312.2 MB), and one byte below it was refused. On 1 thread
+  the anonymous peak was 255.0 and 257.7 MB with the slabs against 317.4 and 319.9 MB.
+  The test of `tests/heap.rs` (buffers of 16 to 64 KiB, the build's sizes and larger
+  ones of the same kind, freed below small blocks that live on, then as many bytes in
+  one block): 29.6, 59.0, 118.0, 236.0 and 473.0 MB beyond the ledger's peak at 1, 2,
+  4, 8 and 16 threads with glibc, and at most 0.8 MB with the slabs (PR #930).
+- **One lock for the slabs made threads wait; per-shard bounds trade memory for
+  faults.** Each of T threads made 20,000 blocks of 16 to 64 KiB at random, filled
+  each and kept the last 16 (exploratory, a load of 12 to 60; a microbenchmark in
+  PR #930's fix round). glibc: 0.019 s at 8 threads, 0.028 at 16, 0.051 to 0.068 at 32.
+  One lock and one bound of 2 MiB for the process: 0.19 to 0.23, 0.42 to 0.63 and 1.4
+  to 1.7 s, with 7 to 8 times glibc's minor faults (315,000 against 44,000 at 8
+  threads) and most of the time in the system. One lock with the bound at 32 MiB: the
+  faults fell to 3,400 and 9,400, and 32 threads still took 0.84 s, 9.6 s of it in
+  the system (the lock's waits). In 64 shards, a thread's own, each bound to 512 KiB,
+  1, 2 and 4 MiB: 0.44, 0.19, 0.041 and 0.046 s at 8 threads; 0.99, 0.45, 0.10 and
+  0.09 at 16; 2.4, 1.1, 0.22 and 0.15 at 32, with peaks of 40, 53, 79 and 109 MB
+  against glibc's 31 at 32 threads. The faults are pages given back and faulted in
+  again: a shard's freed slots serve only blocks of their own slot size, and twelve
+  sizes in turn need about 2 MiB of them. In product runs the shards changed nothing
+  measurable:
+  Leiden on com-livejournal (`run communities`, 4 GB, 16 and 32 threads, 3 rounds
+  each, interleaved) took 4.4 to 6.0 s with one lock and 4.3 to 7.0 s with shards of
+  1 MiB, with 6 to 10 MB more anonymous peak; the build of dblp-author-paper (2 GB, 16
+  and 32 threads) took 9.7 to 16.5 s against 11.0 to 19.0 s, at 58 to 78 s of
+  processor time in both, and counted 0.6 to 1.5 MB more beyond the ledger, the
+  header pages of more slabs. The same build at a budget of 400 MB, its anonymous peak
+  less its ledger's peak: with the shards, -79.0, -52.1, 1.4, 26.1, 33.9 and 35.1 MB
+  at 1, 2, 8, 16, 16 and 16 threads (4 threads was refused at its checkpoint, which
+  named 410 MB); with one lock, 0.1 at 8 threads and 23.5 and 23.7 MB at 16. The
+  reserve at 16 threads is 50.3 MB: the shards' freed slots took about 11 MB of its
+  room there. And each shard maps slabs of its own, a header page and a page of page
+  tables for each slab of each slot size a thread used: in the no-OOM suite (`cgroup`,
+  `the_process_stays_within_its_budget`) Leiden on 16,384 nodes held 147 to 156 KB of
+  page tables against 139 to 147 KB allowed. The slabs keep one lock (PR #930).
 - **`Heap` is not inlined.** Inlined at every allocation site, it made the Python
   extension 2.0 MB larger than the system allocator; called, 0.2 MB (stripped, PR #582).
 - **The reserve.** The terms of `everygraph_core::reserve` and the validation matrix runs

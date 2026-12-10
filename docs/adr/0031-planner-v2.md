@@ -39,7 +39,12 @@
   threads a stream reads direct when its budget does not hold the stream that reads
   through the page cache (the same places). The same day, by its slice of a process
   that keeps a graph open: a plan counts at least what the earlier runs of its session
-  left held of the graph file (Decision, "The reserve").
+  left held of the graph file (Decision, "The reserve"). The same day, by
+  `f2-66-freed-small-blocks-held`: the allocator serves the blocks from a page up to
+  128 KiB from slabs of its own, whose freed pages go back to the system, and a fork
+  holds the allocator's locks (Decision, "Allocators"; Evidence); a failed
+  writeback is kept for its file, and the sealed map is gone (Decision, "Written
+  pages").
 
 ## Context
 
@@ -269,14 +274,27 @@ documents, nothing run):
   line and the Python module have one global allocator, `everygraph_io::Heap`, declared
   in each artifact; it sets no process-wide option (no `mallopt`), so the Python module
   changes nothing in its host. A block of 128 KiB or more is mapped on its own, as the
-  page backend's blocks are, and unmapped when it is freed; a smaller block comes from
-  the system allocator. The allocator counts the bytes it holds: mapped blocks exactly,
-  smaller ones per thread, added to the total when a thread's count moves by 128 KiB
-  (as Polars and ClickHouse count theirs). The most bytes it held beyond the ledger is a
+  page backend's blocks are, and unmapped when it is freed. On Unix a block from a page
+  up to that size is a slot of a slab of 2 MiB that the allocator maps: a freed slot is
+  free for every thread, and the pages of freed slots go back to the system once they
+  pass 2 MiB, the oldest first (jemalloc and mimalloc give freed pages back by time;
+  here by bytes, so that the bound needs no clock). One lock guards the slabs. It costs
+  10 to 25 times glibc's time where threads do nothing but make and free such blocks;
+  shards of the slabs with a lock and a bound each removed the waits, but each shard
+  maps slabs of its own, a header page and a page of page tables for each, which no
+  term of the reserve holds, and product runs were no faster (exploratory, Evidence).
+  A fork holds the allocator's locks: handlers registered with `pthread_atfork` take
+  them before it and release them in both processes after it, as glibc does for its
+  arenas, so that the child of a process whose other threads allocate can allocate. A
+  smaller block comes from the system allocator. The allocator counts the bytes it holds: mapped blocks and slots
+  exactly, the system allocator's per thread, added to the total when a thread's count
+  moves by 128 KiB (as Polars and ClickHouse count theirs). The most bytes it held beyond the ledger is a
   fact of each run (`untracked_peak_bytes`), net of bytes reserved and not allocated,
-  and the no-OOM suite checks it against the reserve. In the command line no large block
-  reaches the system allocator, so glibc's thresholds never move; in Python the host's
-  own frees can still move them, and the reserve covers what glibc then keeps.
+  and the no-OOM suite checks it against the reserve. In the command line no block of a
+  page or more reaches the system allocator, so glibc's thresholds never move and its
+  heaps hold only blocks below a page; in Python the host's own frees can still move
+  the thresholds. The reserve covers what the system allocator keeps of blocks below
+  a page.
 - **Written pages.** Bytes written to a file and not yet on the drive are memory the
   process holds: on Linux they are charged to its cgroup, and the kernel cannot drop
   them until the drive has them. On a drive slower than the writes they filled 61 MB
@@ -293,8 +311,10 @@ documents, nothing run):
   or several: each counts its piece before it reads the room. The reserve's term for a
   thread holds it. A file that leaves `everygraph-io` (a spill file of a build, which
   reads it by positional reads), or is dropped under its name, is written back first. A
-  file sealed into a map (`ScratchFile::seal`) keeps its count with its map, so that
-  seal does not wait for the drive; no build seals a file so today. A pipe, a FIFO, a socket or a character device
+  writeback that fails, in whichever thread, is kept for its file, and the file's every
+  later write, settle and sync fails: `sync_file_range` reports the error once for the
+  handle, so a later `fsync` of it would pass, and a sink could be renamed as durable
+  without its pages. A pipe, a FIFO, a socket or a character device
   has no page to write back, and its writes are not counted; a block device's are. With
   no limit, nothing is written back and nothing waits. The room is one for the process,
   as the count is. A root tells the pages its limit when it is made
@@ -494,6 +514,28 @@ removes that loss.
   counts per thread the same way. The engine's own large blocks were already mapped,
   so the system allocator serves only small blocks, and in the command line its
   thresholds never move.
+- The blocks from a page up (`f2-66-freed-small-blocks-held`; exploratory, a loaded
+  host; `docs/FINDINGS.md`, "Memory and native I/O", holds the runs). The build of
+  dblp-author-paper on 8 threads held 39 to 57 MB of anonymous memory beyond its
+  ledger's peak, in buffers of 16 to 32 KiB that its threads had freed, and was killed
+  at its smallest budget. No setting of glibc removed it (its per-thread cache off, one
+  arena, or both: 22 to 41 MB). Under the same allocator, jemalloc with no decay time
+  left 4 MB or less and was killed with its default decay; mimalloc left 31 MB with no
+  purge delay and 100 MB with its default. The slabs left none, with no detectable
+  change of the processor time, and the build ran at its smallest budget under a limit
+  equal to it. A bundled jemalloc was not taken: it is a C library with a build of its
+  own on each platform, and its per-thread caches would be outside the allocator's
+  count. With one lock and one bound of 2 MiB, threads that each made and freed blocks
+  of 16 to 64 KiB took 0.2 s at 8 threads and 1.4 to 1.7 s at 32 against glibc's 0.02
+  and 0.05 s, with 7 to 8 times glibc's page faults and most of the time in the system;
+  with the bound at 32 MiB the faults fell to glibc's and 32 threads still took 0.84 s,
+  waiting for the lock. In 64 shards with 2 MiB each: 0.04 and 0.22 s; with 1 MiB each,
+  0.19 and 1.1 s, the faults of pages given back and taken again across slot sizes.
+  Leiden on com-livejournal and the build of dblp-author-paper at 16 and 32 threads
+  showed no change of time between one lock and the shards at 1 or 2 MiB; the shards
+  held 6 to 10 MB more anonymous peak in Leiden and 11 MB more in the build at 16
+  threads, and Leiden's page tables in the no-OOM suite passed their allowance (147 to
+  156 KB against 139 to 147 KB). The slabs keep one lock.
 
 - The default budget in production systems (their documentation, read 2026-12-05,
   nothing run): DuckDB's `memory_limit` is 80% of the physical memory, or of the cgroup
