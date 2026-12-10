@@ -798,8 +798,6 @@ class Runner:
         p = self.execute(lane, argv, budget + self.args.slack, timed=True)
         cell = p.pop("output")
         tight = tight_limit(cell, p) if cold and role == "chosen" and round_ == 1 else None
-        if tight is not None:
-            matrix["tight_limit_bytes"] = tight
         self.write({"kind": "cell", "role": role, "round": round_, "machine": lane.machine, "matrix": matrix,
                     "cell": cell, "process": p})
         if tight is not None and tight < p["limit_bytes"]:
@@ -973,15 +971,17 @@ def cold_cell(shape: dict, role: str, tightest: bool) -> bool:
 
 
 def tight_limit(cell: dict | None, p: dict) -> int | None:
-    """The tight limit of a cell that ran: its peak plus the reserve of its plan (ADR
-    0035, decision 6). The peak is the larger of the anonymous peak that its parent
-    sampled and its ledger's own, since a short run ends between two samples. None where
-    the run did not complete or was not measured under a hard limit."""
+    """The tight limit of a cell that ran: its peak plus the reserve of its plan, rounded
+    up to a page as the kernel's limit is (ADR 0035, decision 6). The peak is the larger
+    of the anonymous peak that its parent sampled and its ledger's own, since a short run
+    ends between two samples. None where the run did not complete or was not measured
+    under a hard limit. `matrix report` computes the same from the cell's row."""
     cell = cell or {}
     reserve = (cell.get("reserve") or {}).get("bytes")
     if cell.get("status") != "ok" or p.get("oom_kills") or reserve is None or p.get("anon_peak_bytes") is None:
         return None
-    return max(p["anon_peak_bytes"], cell.get("ledger_peak_bytes") or 0) + reserve
+    page = os.sysconf("SC_PAGE_SIZE")
+    return -(-(max(p["anon_peak_bytes"], cell.get("ledger_peak_bytes") or 0) + reserve) // page) * page
 
 
 def named(name: str) -> dict:

@@ -591,7 +591,7 @@ removes the copies a stopped run left there, and removes its own copy also when 
 stopped by `SIGTERM` or `SIGHUP`; a copy that cannot be made is a `skipped` row. A sweep
 drops the copy from the page cache before it plans. A cell that checks a memory bound on
 the edges it reads starts cold on the copy (`matrix cell --cold`): the planner's choice
-at each threshold of a `thresholds` subset and its tight-limit run, the mapped and the
+at each threshold of a `thresholds` subset on its first thread count and its tight-limit run, the mapped and the
 streamed regime forced there, every cell at a grid's smallest budget but the in-memory
 regime forced, and every cell on the slow drive. The cell drops the file from the page
 cache with `posix_fadvise(DONTNEED)` before it opens it, so that it plans as a cold
@@ -617,14 +617,17 @@ budget, and its budget can be above what it holds: a plan's estimate counts its 
 at their most. So on Linux, under scopes, a cold cell of the planner's choice that ran
 gets its tight limit: its peak (the larger of the anonymous peak its parent sampled and
 its ledger's own peak, since a short run ends between two samples) plus the reserve of
-its plan (`matrix.tight_limit_bytes` in its row). When its limit was above that, the
+its plan, rounded up to a page. When its limit was above that, the
 cell runs a second time (role `tight`) at the same budget under `MemoryMax` = the tight
 limit, with the plan of its first run: `matrix cell --plan-limit` plans as under the
 first run's limit, and the regime, the threads and the read mode of the first run are
 forced, since at a change of regime a second process can choose the other plan. Under
 that limit what the system holds for the process beyond the reserve has no room, and the
 kernel kills the run: a bound that the reserve lacks is a kill, whatever kernel
-structure it is. In a grid subset the first round's cell at the smallest budget has the
+structure it is. The limit starts from the anonymous peak, so the run checks the
+kernel's memory and the file pages the kernel cannot drop; the anonymous peak against
+the budget checks the rest. The report computes the tight limit again from the first
+run's row and does not trust this tool for it. In a grid subset the first round's cell at the smallest budget has the
 tight run. A build cell has none: the command line refuses a budget above the limit of
 its group (P-16), and the bisection puts its budget within 1% of the least it accepts.
 
@@ -673,7 +676,7 @@ the cell's own where the parent measured none.
 otherwise: `kind` (`sweep`, `cell`, `skipped`, `absent`), `machine` (an id hashed from the host
 name, the processor and the memory; the system, the architecture, the page size,
 the shape), `matrix` (subset and its kind, shape, graph, family, operation, PageRank's
-iterations, the run's `jobs`, thread cap, read mode, budget, whether the budget bounds the process, whether the cell is cold, the tight limit of a cold cell of the planner's choice that ran; in a `thresholds` subset the
+iterations, the run's `jobs`, thread cap, read mode, budget, whether the budget bounds the process, whether the cell is cold; in a `thresholds` subset the
 threshold's name and bytes, what the cell must do there, `refused` or `runs`, and the
 plan the sweep found there), `role` (`chosen`, `forced:<regime>`,
 `default`, `tight`), `round`, `cell` or `sweep` (what the command printed: the plan document, the
@@ -696,8 +699,12 @@ broken outside the known list; `tools/matrix.py` passes that status on only with
   machines; a sweep that is not monotone, or a view whose estimate needs more than its
   parent's; an anonymous (or, where only that is known, total) peak above the budget;
   a cold cell with more than 1% of its file cached after an eviction; a cell that does
-  not run under its peak plus its reserve: a tight-limit run that is killed or does not
-  complete (a first run whose limit was no more than its tight limit counts as checked).
+  not run under its peak plus its reserve: a second run that is killed, stopped at its
+  timeout or not complete, whose limit is above the first run's peak plus its reserve,
+  or whose regime, threads, read mode or estimate differ from the first run's (a first
+  run whose limit was no more than its tight limit counts as checked). It lists the
+  cold cells of the planner's choice that no run checked under their tight limit: the
+  first run did not complete, or it ran above that limit and has no second run.
   It counts the
   cells at a threshold that ran another plan than the threshold's, the cells not run
   (above the run's limit, or no private copy), and the cells stopped at their timeout,

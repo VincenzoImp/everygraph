@@ -12,9 +12,11 @@
 //!   estimate never needing more than its parent's; the process's peak, as the operating system
 //!   counts it, not above the budget (the part the budget covers: anonymous on Linux, the
 //!   footprint on macOS); a cold cell's runs each started with at most 1% of the file in
-//!   the page cache; on Linux, a cold cell of the planner's choice runs again under a
-//!   hard limit of its peak plus its plan's reserve, the tight-limit run (ADR 0035,
-//!   decision 6). The kernel's figures of a cell are run facts: none is checked.
+//!   the page cache; on Linux, a cold cell of the planner's choice completes under a
+//!   hard limit of no more than its peak plus its plan's reserve, in its first run or in
+//!   a second run with the same plan, the tight-limit run (ADR 0035, decision 6). The
+//!   report takes that limit from the first run's row and lists the cells that no run
+//!   checked. The kernel's figures of a cell are run facts: none is checked.
 //!   A guarantee broken on a cell of the [`Known`] list names its issue and does not fail
 //!   the report.
 //! - **Systems**: the row of the table of `docs/ux-contract.md` P-21 that each machine's
@@ -319,12 +321,119 @@ fn not_cold(cache: &Value) -> Option<String> {
     None
 }
 
-/// The guarantee of the tight limit of a cold cell of the planner's choice: its peak plus
-/// its plan's reserve (`matrix.tight_limit_bytes`, from `tools/matrix.py`). The cell runs
-/// under a hard limit of no more than that: in its first run where its budget left no
-/// more, else in a second run at the same budget (role `tight`). What the system holds
-/// for the process beyond the reserve has no room there, so the kernel kills the run.
+/// The guarantee of the tight limit of a cold cell of the planner's choice ([`tight_limit`]).
+/// The cell completes under a hard limit of no more than that: in its first run where
+/// its budget left no more, else in a second run at the same budget and with the same
+/// plan (role `tight`). The kernel's memory for the process, and the file pages it
+/// cannot drop, have no room there beyond the reserve, so the kernel kills the run.
 const TIGHT: &str = "runs under its peak plus its reserve";
+
+/// Whether the cell of row `r` is checked under its tight limit: the first round of a
+/// cold cell of the planner's choice that reads edges, under a hard limit. A build has
+/// no second run (`bench/README.md`, "The tight-limit run").
+fn expects_tight(r: &Value) -> bool {
+    r["role"] == "chosen"
+        && r["round"] == 1
+        && r["matrix"]["cold"] == true
+        && r["matrix"]["budget_bound"] == true
+        && r["matrix"]["op"] != "build"
+        && r["process"]["limit_bytes"].is_u64()
+        && !matches!(status(r), "refused" | "usage" | "unsupported")
+}
+
+/// The tight limit of a cell, from the row `first` of its first run: its peak, the larger
+/// of the anonymous peak that its parent sampled and its ledger's own (a short run ends
+/// between two samples), plus the reserve of its plan, rounded up to a page as the
+/// kernel's limit is set. None where the run did not complete or its record lacks one.
+fn tight_limit(first: &Value) -> Option<u64> {
+    let (cell, process) = (&first["cell"], &first["process"]);
+    if status(first) != "ok" || killed(first) {
+        return None;
+    }
+    let anon = process["anon_peak_bytes"].as_u64()?;
+    let peak = anon.max(cell["ledger_peak_bytes"].as_u64().unwrap_or(0));
+    let page = cell["system"]["page_bytes"].as_u64().unwrap_or(1).max(1);
+    Some((peak + cell["reserve"]["bytes"].as_u64()?).div_ceil(page) * page)
+}
+
+/// Why the tight-limit run of row `r` does not show that its cell runs under its peak
+/// plus its reserve, or None: it has no first run that gives its limit, its limit is
+/// above that one, it was killed, stopped at its timeout or did not complete, or it ran
+/// another plan than its first run.
+fn tight_failure(r: &Value, first: Option<&Value>) -> Option<String> {
+    let limit = r["process"]["limit_bytes"].as_u64();
+    let under = format!(
+        "under a limit of {}",
+        opt_size(&r["process"]["limit_bytes"])
+    );
+    let Some((first, tight)) = first.and_then(|f| Some((f, tight_limit(f)?))) else {
+        return Some("no first run that gives its limit".into());
+    };
+    if limit.is_none_or(|l| l > tight) {
+        return Some(format!(
+            "{under}, above its peak plus its reserve, {}",
+            human_size(tight)
+        ));
+    }
+    if killed(r) {
+        return Some(format!("killed for memory {under}"));
+    }
+    if timed_out(r) {
+        return Some(format!("stopped at its timeout {under}"));
+    }
+    if status(r) != "ok" {
+        return Some(format!("{} {under}", status(r)));
+    }
+    let plan = |r: &Value| {
+        let c = &r["cell"];
+        ["regime", "threads", "read_mode", "estimated_peak_bytes"].map(|k| c[k].clone())
+    };
+    (plan(r) != plan(first)).then(|| {
+        format!(
+            "another plan than its first run's: {:?}, not {:?}",
+            plan(r),
+            plan(first)
+        )
+    })
+}
+
+/// The rows of `rows` by cell, for one role and the first round.
+fn first_round<'a>(rows: &'a [Value], role: &str) -> BTreeMap<String, &'a Value> {
+    rows.iter()
+        .filter(|r| r["kind"] == "cell" && r["role"] == role && r["round"] == 1)
+        .map(|r| (cell_key(r), r))
+        .collect()
+}
+
+/// The cold cells of the planner's choice that no run checked under their tight limit,
+/// each with why: the first run did not complete, or it ran under more than its tight
+/// limit and has no second run. A second run that failed is a broken guarantee instead.
+#[must_use]
+pub fn unchecked(rows: &[Value]) -> Vec<String> {
+    let second = first_round(rows, "tight");
+    rows.iter()
+        .filter(|r| r["kind"] == "cell" && expects_tight(r))
+        .filter_map(|r| {
+            let key = cell_key(r);
+            let why = match tight_limit(r) {
+                None if status(r) == "ok" => "no peak or no reserve in its record".into(),
+                None => "its first run did not complete".into(),
+                Some(tight) if r["process"]["limit_bytes"].as_u64() > Some(tight) => {
+                    if second.contains_key(&key) {
+                        return None;
+                    }
+                    format!(
+                        "it ran under {}, above its peak plus its reserve, {}, and has no second run",
+                        opt_size(&r["process"]["limit_bytes"]),
+                        human_size(tight)
+                    )
+                }
+                Some(_) => return None,
+            };
+            Some(format!("{key}: {why}"))
+        })
+        .collect()
+}
 
 /// The broken guarantees of `rows`, sorted, each with its issue when `known` covers it.
 #[must_use]
@@ -343,24 +452,27 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
     let mut check = |guarantee: &'static str| *checked.entry(guarantee).or_default() += 1;
     let mut broken = BTreeSet::new();
     let cells: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "cell").collect();
+    let first = first_round(rows, "chosen");
     let mut hashes: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for r in &cells {
         let key = cell_key(r);
-        let limit = r["process"]["limit_bytes"].as_u64();
         let tight = r["role"] == "tight";
         check(if tight { TIGHT } else { "no OOM" });
         // A first run that completed under no more than its tight limit checked it.
-        let within = r["matrix"]["tight_limit_bytes"].as_u64().zip(limit);
-        if !tight && within.is_some_and(|(tight, limit)| limit <= tight) {
+        if expects_tight(r) && tight_limit(r) >= r["process"]["limit_bytes"].as_u64() {
             check(TIGHT);
         }
         if !timed_out(r) && !tight {
             check("runs or refuses");
         }
-        if killed(r) {
+        if tight {
+            if let Some(why) = tight_failure(r, first.get(&key).copied()) {
+                broken.insert(broken_on(known, TIGHT, r, format!("{key} tight: {why}")));
+            }
+        } else if killed(r) {
             broken.insert(broken_on(
                 known,
-                if tight { TIGHT } else { "no OOM" },
+                "no OOM",
                 r,
                 format!(
                     "{key} {}: killed for memory under a limit of {}",
@@ -370,19 +482,6 @@ pub fn verdict(rows: &[Value], known: &[Known]) -> (BTreeMap<&'static str, usize
             ));
         } else if timed_out(r) {
             // Its own outcome, counted below.
-        } else if tight {
-            if status(r) != "ok" {
-                broken.insert(broken_on(
-                    known,
-                    TIGHT,
-                    r,
-                    format!(
-                        "{key} tight: {} under a limit of {}",
-                        status(r),
-                        opt_size(&r["process"]["limit_bytes"])
-                    ),
-                ));
-            }
         } else if r["process"]["exit_code"].as_i64().is_some_and(|c| c != 0)
             // A refusal of the command line (a build) exits with a status of its own.
             && status(r) != "refused"
@@ -1051,13 +1150,18 @@ pub fn text(rows: &[Value], references: &[Row], matrix: &Matrix) -> String {
     let other = other_plans(rows);
     let skipped: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "skipped").collect();
     let late: Vec<&&Value> = cells.iter().filter(|r| timed_out(r)).collect();
+    let loose = unchecked(rows);
     let _ = writeln!(
         out,
-        "\n{} of {at} cells at a threshold ran another plan than the threshold's; {} cells were not run; {} cells timed out, which checks no OOM up to the timeout and nothing else.\n",
+        "\n{} of {at} cells at a threshold ran another plan than the threshold's; {} cells were not run; {} cells timed out, which checks no OOM up to the timeout and nothing else (a second run under a tight limit that timed out breaks its guarantee); {} cold cells of the planner's choice were not checked under their tight limit.\n",
         other.len(),
         skipped.len(),
-        late.len()
+        late.len(),
+        loose.len()
     );
+    for l in &loose {
+        let _ = writeln!(out, "- not checked under its tight limit: {l}");
+    }
     for r in &late {
         let _ = writeln!(
             out,
