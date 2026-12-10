@@ -912,7 +912,8 @@ class Runner:
         threads = (run or out.get("cause") or {}).get("threads")
         cell = {"op": "build", "status": status, "budget_bytes": budget, "threads": threads,
                 "ledger_peak_bytes": run.get("peak_memory_bytes"), "cache": cache,
-                "system": run.get("system")}
+                # What the build ran on, and the kernel's figures at its start: its run facts.
+                "system": run.get("system"), "kernel": {"start": run.get("kernel_start"), "end": None}}
         if status == "refused":
             cell["refusal"] = {"error": out["error"], "needs_bytes": out.get("needs_bytes"),
                                "smallest_budget_bytes": out.get("smallest_budget_bytes")}

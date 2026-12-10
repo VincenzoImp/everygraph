@@ -920,3 +920,24 @@ pub fn sweep(
     record["findings"] = json!(findings);
     Ok(record)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{SystemMemory, limited, own};
+
+    /// A process under a limit sees as available what the limit leaves beside what it
+    /// holds of it already, and the planner's regime follows that figure (M of ADR
+    /// 0031): a second run that plans as under the first run's limit takes off what it
+    /// holds of its own.
+    #[test]
+    fn a_limited_machine_has_available_what_its_limit_leaves_beside_the_process() {
+        let mut machine = everygraph_host::machine(None);
+        machine.memory = Some(SystemMemory::new(1000, 900, Some(500), Some(350)));
+        assert_eq!(own(&machine), 150);
+        let seen = limited(machine, 400, own(&machine))
+            .memory
+            .expect("a memory figure");
+        assert_eq!((seen.limit, seen.limit_available), (Some(400), Some(250)));
+        assert_eq!((seen.machine_total, seen.machine_available), (1000, 900));
+    }
+}
