@@ -19,7 +19,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 **Design.** Production practice first: how DuckDB registers a function (one `CreateFunction` with its bind, its statistics and its documentation), how Neo4j GDS declares a procedure (one specification class from which the catalog, the memory estimation and the docs page are generated), how Polars registers an expression. For each of the nine points decide: derive from the registry (a test iterates the registry: the no-OOM suite, the oracle harness, the determinism grid, the bench specification, the reference pages of the documents), make it an extension point of the registry (a derived representation declared by the entry and cached by the session; stages in a kernel's work), or keep it by hand with its reason (a new metamorphic relation is the kernel author's work). This issue is an input of {{#f2-26-architecture-review}}.
 
 **Acceptance criteria**
-- [ ] A decision for each of the nine points, recorded in ADR 0032 (amended)
+- [x] A decision for each of the nine points, recorded in ADR 0032 (amended) — done: PR #938: `docs/adr/0032-operation-registry.md`, "One declaration per operation, point by point"; `docs/tools/check_adrs.py` OK.
 - [ ] The no-OOM suite, the oracle harness and the determinism grid run every operation of the registry without a list of names: a test fails when an operation is registered and not covered
 - [ ] Triangles' forward lists are a derived representation that the session keeps and a second call reuses, declared by the entry (the declaration itself is {{#f2-30-representations-by-declaration}}'s)
 - [ ] An entry's work can declare stages; triangles' holders use them
@@ -27,5 +27,7 @@ labels: type:feature, area:engine, P0, risk:medium, size:L
 - [ ] The operation pages of the documents are generated from the registry, or a check fails when they differ
 
 **Slices.** Slice 1 is the second box: the no-OOM suite, the oracle harness and the determinism grid iterate the registry. {{#f2-07-expose-kernels}} and {{#m4-09-label-propagation}} wait for it, so their new operations need no list of names. The other boxes follow (2026-12-06).
+- [ ] The community crate's checks of Leiden run through the `communities` entry, and a test over `everygraph_engine::operations()` fails when an entry meets no oracle reference or crate check (the kernels' crate has `every_entry_meets_a_reference`) (PR #938)
+- [ ] The LDBC test (`everygraph-kernels/tests/ldbc.rs`) runs each Graphalytics algorithm through the call of the entry that answers it, as the oracle plug-in does (PR #938)
 
 **Depends on** {{#m3-08-triangles}}, {{#f1-08-cli-planner}}, {{#f2-30-representations-by-declaration}}
